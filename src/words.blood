@@ -1,0 +1,259 @@
+/// Splits text into words, 64 bytes at a time, and counts the distinct ones.
+namespace wikid.words
+
+/// Walks the words of a text, and its `snake_case` names. `from..to` is the current one.
+@derive(Copy)
+pub struct Words {
+    pub from: u64
+    pub to: u64
+    /// Where the unfinished word starts.
+    priv start: u64
+    /// The block being read, and its bytes that may end a word.
+    priv block: u64
+    priv stops: u64
+    /// A name found together with the last word, or an end of zero.
+    priv name: (u64, u64)
+    priv name_end: u64
+}
+
+/// A walk over `text` that starts before the first word.
+@inline
+pub fn Words.new(text: [u8]) -> Words {
+    Words { from: 0, to: 0, start: 0, block: 0, stops: stops_in(text, 0), name: (0, 0), name_end: 0 }
+}
+
+/// Moves to the next word of `text`. Returns false at the end.
+@inline
+pub fn Words.next(mut w: Words, text: [u8]) -> bool {
+    if w.name.1 > 0 {
+        w.from = w.name.0
+        w.to = w.name.1
+        w.name = (0, 0)
+        return true
+    }
+    loop {
+        while w.stops == 0 {
+            w.block += 64
+            if w.block >= text.len() { return w.finish(text) }
+            w.stops = stops_in(text, w.block)
+        }
+        let end = w.block + w.stops.trailing_zeros()
+        w.stops &= w.stops - 1
+        let next = end + 1
+        let b = text[end]
+        if b >= 0x80 {
+            // Only the first byte of a character decides.
+            if b & 0xc0 == 0x80 { continue }
+            let d = wikid.unicode.decode(text, end)
+            if !wikid.unicode.is_separator(d.c) { continue }
+            next = end + d.len
+        }
+        let from = w.start
+        w.start = next
+        if end == from { continue }
+        if b == '_' && end >= w.name_end {
+            w.name = name_around(text, end)
+            w.name_end = w.name.1
+        }
+        w.from = from
+        w.to = end
+        return true
+    }
+}
+
+priv fn Words.finish(mut w: Words, text: [u8]) -> bool {
+    w.from = w.start
+    w.to = text.len()
+    w.start = w.to
+    w.block = w.to
+    w.to > w.from
+}
+
+/// For each low half of a byte, the high halves that make it an ASCII separator, one bit each.
+const LOW_HALVES: [u8; 16] = separator_table()
+const HIGH_HALVES: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 0, 0, 0, 0, 0, 0, 0, 0]
+
+priv fn separator_table() -> [u8; 16] {
+    let out: [u8; 16] = [0; 16]
+    for c in 0..128 {
+        if wikid.unicode.is_ascii_separator(c.to_u8()) { out[c & 15] |= (1 << (c >> 4)).to_u8() }
+    }
+    out
+}
+
+/// One bit for each of the 64 bytes at `at` that is a separator or not ASCII.
+@inline
+priv fn stops_in(text: [u8], at: u64) -> u64 {
+    if at + 64 <= text.len() {
+        let a = stops_in_16(std.simd.u8x16.load(text, at))
+        let b = stops_in_16(std.simd.u8x16.load(text, at + 16))
+        let c = stops_in_16(std.simd.u8x16.load(text, at + 32))
+        let d = stops_in_16(std.simd.u8x16.load(text, at + 48))
+        a | b << 16 | c << 32 | d << 48
+    } else {
+        stops_at_end(text, at)
+    }
+}
+
+priv fn stops_at_end(text: [u8], at: u64) -> u64 {
+    let mask: u64 = 0
+    for i in at..text.len() {
+        if text[i] >= 0x80 || wikid.unicode.is_ascii_separator(text[i]) { mask |= 1 << (i - at) }
+    }
+    mask
+}
+
+@inline
+priv fn stops_in_16(v: simd<u8, 16>) -> u64 {
+    let low = std.simd.u8x16.swizzle(std.simd.u8x16.from_array(LOW_HALVES), v & std.simd.u8x16.splat(15))
+    let high = std.simd.u8x16.swizzle(std.simd.u8x16.from_array(HIGH_HALVES), v >> 4)
+    let zero = std.simd.u8x16.splat(0)
+    let is_stop = ((low & high) != zero) | (v >= std.simd.u8x16.splat(0x80))
+    std.simd.boolx16.bitmask(is_stop).to_u64()
+}
+
+/// The range of the name joined by the underscore at `at`, or an end of zero when there is none.
+priv fn name_around(text: [u8], at: u64) -> (u64, u64) {
+    let from = at
+    while from > 0 {
+        let p = from - 1
+        while p > 0 && text[p] & 0xc0 == 0x80 { p -= 1 }
+        if !wikid.unicode.is_word(wikid.unicode.decode(text, p).c) { break }
+        from = p
+    }
+    if from == at { return (0, 0) }
+    let to = at
+    while to < text.len() && text[to] == '_' {
+        let end = word_end(text, to + 1)
+        if end == to + 1 { break }
+        to = end
+    }
+    if to == at { (0, 0) } else { (from, to) }
+}
+
+priv fn word_end(text: [u8], from: u64) -> u64 {
+    let at = from
+    while at < text.len() {
+        let d = wikid.unicode.decode(text, at)
+        if !wikid.unicode.is_word(d.c) { break }
+        at += d.len
+    }
+    at
+}
+
+/// A 64-bit hash of `text[from..to]`. Words up to 16 bytes take one multiplication.
+@inline
+pub fn hash(text: [u8], from: u64, to: u64) -> u64 {
+    let len = to - from
+    if len > 16 || from + 16 > text.len() { return hash_slow(text, from, to) }
+    let a = std.bytes.load_u64_le(text, from)
+    let b: u64 = 0
+    if len < 8 {
+        a &= (1 << len * 8) - 1
+    } else if len > 8 {
+        b = std.bytes.load_u64_le(text, from + 8)
+        if len < 16 { b &= (1 << (len - 8) * 8) - 1 }
+    }
+    mix(a, b, len)
+}
+
+@inline
+priv fn mix(a: u64, b: u64, len: u64) -> u64 { std.hash.wymix(a ^ 0xa076_1d64_78bd_642f, b ^ 0xe703_7ed1_a0b4_28db ^ len) }
+
+@inline(never)
+priv fn hash_slow(text: [u8], from: u64, to: u64) -> u64 {
+    let len = to - from
+    if len > 16 { return std.hash.wyhash(text[from..to], 0) }
+    let halves: [u64; 2] = [0, 0]
+    for i in 0..len { halves[i / 8] |= text[from + i].to_u64() << i % 8 * 8 }
+    mix(halves[0], halves[1], len)
+}
+
+/// Bits of a slot that say which round filled it. The rest hold the hash.
+const ROUND_BITS: u64 = 20
+const ROUND_MASK: u64 = (1 << ROUND_BITS) - 1
+
+/// A set of word hashes that empties in constant time, for counting text after text.
+pub struct WordSet { priv slots: Vec<u64>, priv shift: u64, priv round: u64, pub count: u64 }
+
+/// An empty set.
+pub fn WordSet.new() -> WordSet { WordSet { slots: Vec.filled<u64>(4096, 0), shift: 52, round: 1, count: 0 } }
+
+/// Empties the set.
+pub fn WordSet.clear(mut s: WordSet) {
+    s.count = 0
+    s.round += 1
+    if s.round > ROUND_MASK {
+        s.slots = Vec.filled<u64>(s.slots.len(), 0)
+        s.round = 1
+    }
+}
+
+/// Adds a hash. Returns false when it was there already.
+@inline
+pub fn WordSet.insert(mut s: WordSet, hash: u64) -> bool {
+    let entry = (hash & ~ROUND_MASK) | s.round
+    let at = hash >> s.shift
+    let last = s.slots.len() - 1
+    loop {
+        let found = s.slots[at]
+        if found == entry { return false }
+        if found & ROUND_MASK != s.round { break }
+        at = (at + 1) & last
+    }
+    s.slots[at] = entry
+    s.count += 1
+    if s.count * 2 > last { s.grow() }
+    true
+}
+
+@inline(never)
+priv fn WordSet.grow(mut s: WordSet) {
+    let size = s.slots.len() * 2
+    let old = std.mem.replace(mut s.slots, Vec.filled<u64>(size, 0))
+    s.shift -= 1
+    s.count = 0
+    for entry in old {
+        if entry & ROUND_MASK == s.round { let _ = s.insert(entry) }
+    }
+}
+
+test "words split on punctuation and keep snake_case names" {
+    let text = "Foo-bar foo_bar_baz _x_ a__b größe–x $$HOME"
+    let out: Vec<str> = []
+    let w = Words.new(text)
+    while w.next(text) { out.push(text[w.from..w.to].clone()) }
+    assert std.text.join(out, "|") == "Foo|bar|foo|foo_bar_baz|bar|baz|x|a|b|größe|x|$$HOME"
+}
+
+test "long texts split like short ones" {
+    let line = "eins zwei-drei, vier_fünf — sechs\t7 ähm\n"
+    let text = ""
+    for _ in 0..9 { text.push(line) }
+    let one = Words.new(line)
+    let per_line: u64 = 0
+    while one.next(line) { per_line += 1 }
+    let all = Words.new(text)
+    let n: u64 = 0
+    let s = WordSet.new()
+    while all.next(text) {
+        n += 1
+        let _ = s.insert(hash(text, all.from, all.to))
+    }
+    assert per_line == 8 && n == 72 && s.count == 8
+}
+
+test "a hash doesn't depend on what follows the word" {
+    let long = "abcdefgh ijklmnopq rstuvwxyzabcdefgh and much more text"
+    assert hash(long, 0, 8) == hash("abcdefgh", 0, 8)
+    assert hash(long, 9, 18) == hash("ijklmnopq", 0, 9)
+    assert hash(long, 0, 3) != hash(long, 0, 4)
+}
+
+test "the set grows and empties" {
+    let s = WordSet.new()
+    for i in 0..5000 { assert s.insert(std.hash.mix64(i + 1)) }
+    assert s.count == 5000 && !s.insert(std.hash.mix64(77))
+    s.clear()
+    assert s.count == 0 && s.insert(std.hash.mix64(77))
+}

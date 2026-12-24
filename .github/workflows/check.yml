@@ -1,0 +1,42 @@
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Blood
+        env:
+          BLOOD_VERSION: 0.0.22
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh" -o install.sh
+          sh install.sh --version "$BLOOD_VERSION"
+          rm install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood check
+      - run: blood lint
+      - run: blood test
+      - run: blood build -o wikid
+      - name: Try the program
+        run: |
+          node bench/corpus.mjs "$RUNNER_TEMP/repo" 300
+          program="$PWD/wikid"
+          cd "$RUNNER_TEMP/repo"
+          "$program" lint
+          "$program" find "token rotation" --json | grep -q '"path"'
+          mkdir ../fresh && cd ../fresh
+          "$program" init
+          "$program" new --type decision --title "First decision"
+          "$program" lint

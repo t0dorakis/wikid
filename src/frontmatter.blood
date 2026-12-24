@@ -1,0 +1,167 @@
+/// The YAML block at the top of a page.
+namespace wikid.frontmatter
+
+/// Where the parts of a page start.
+@derive(Copy)
+pub struct Split {
+    /// Whether the page opens with a closed `---` block.
+    pub present: bool
+    pub yaml_from: u64
+    pub yaml_to: u64
+    pub body_from: u64
+}
+
+/// Finds the `---` lines around the YAML block.
+pub fn split(text: str) -> Split {
+    let none = Split { present: false, yaml_from: 0, yaml_to: 0, body_from: 0 }
+    if !text.starts_with("---\n") { return none }
+    let close = text.find_from("\n---\n", 4) catch { NotFound { .. } => return none }
+    Split { present: true, yaml_from: 4, yaml_to: close, body_from: close + 5 }
+}
+
+/// Parsed metadata, or why there is none.
+pub struct Metadata {
+    pub doc: yaml.Doc
+    pub root: Option<yaml.NodeId>
+    /// Set when the block isn't valid YAML.
+    pub error: Option<str>
+}
+
+/// Parses one YAML block. A block that isn't a mapping counts as an empty one.
+pub fn parse(text: str) -> Metadata {
+    try {
+        let doc = yaml.parse(text)?
+        let root = mapping(doc, doc.root_id())
+        Metadata { doc, root, error: .None }
+    } catch {
+        yaml.Error { line, msg, .. } => Metadata { doc: yaml.Doc.new(), root: .None, error: .Some("line $line: $msg") },
+    }
+}
+
+/// `id` when it is a mapping.
+pub fn mapping(doc: yaml.Doc, id: Option<yaml.NodeId>) -> Option<yaml.NodeId> {
+    let .Some(found) = id else { return .None }
+    let .Some(real) = doc.resolve(found) else { return .None }
+    if doc.kind(real) is .Map { .Some(real) } else { .None }
+}
+
+/// The value at `key`.
+pub fn Metadata.get(m: Metadata, key: str) -> Option<yaml.NodeId> {
+    let .Some(root) = m.root else { return .None }
+    let .Some(id) = m.doc.get(root, key) else { return .None }
+    m.doc.resolve(id)
+}
+
+/// The non-empty string at `key`.
+pub fn Metadata.text(m: Metadata, key: str) -> Option<str> {
+    let .Some(id) = m.get(key) else { return .None }
+    let .Some(s) = text_of(m.doc, id) else { return .None }
+    if s.is_empty() { .None } else { .Some(s) }
+}
+
+/// The strings in the list at `key`.
+pub fn Metadata.list(m: Metadata, key: str) -> Vec<str> { texts_of(m.doc, m.get(key)) }
+
+/// The strings in the list at `relations.kind`.
+pub fn Metadata.relation(m: Metadata, kind: str) -> Vec<str> { texts_of(m.doc, m.relation_node(kind)) }
+
+/// The value at `relations.kind`.
+pub fn Metadata.relation_node(m: Metadata, kind: str) -> Option<yaml.NodeId> {
+    let .Some(relations) = mapping(m.doc, m.get("relations")) else { return .None }
+    let .Some(id) = m.doc.get(relations, kind) else { return .None }
+    m.doc.resolve(id)
+}
+
+/// The string at `id`, or none for a number, a boolean, a null or a collection.
+pub fn text_of(doc: yaml.Doc, id: yaml.NodeId) -> Option<str> {
+    if !(doc.kind(id) is .Scalar) { return .None }
+    let .Some(s) = doc.as_str(id) else { return .None }
+    if doc.scalar_style(id) is .Plain && !wikid.yaml_core.is_string(s) { .None } else { .Some(s) }
+}
+
+priv fn texts_of(doc: yaml.Doc, id: Option<yaml.NodeId>) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(list) = id else { return out }
+    if !(doc.kind(list) is .Seq) { return out }
+    for i in 0..doc.child_count(list) {
+        let .Some(item) = doc.at(list, i) else { continue }
+        let .Some(real) = doc.resolve(item) else { continue }
+        if text_of(doc, real) is .Some(s) { out.push(s) }
+    }
+    out
+}
+
+/// The text of every heading, one per line.
+pub fn headings(body: str) -> str {
+    let out = ""
+    let b: [u8] = body
+    let at: u64 = 0
+    while at < b.len() {
+        let end = std.bytes.find_byte(b, at, b.len(), '\n')
+        if b[at] == '#' {
+            if heading(body[at..end], 6) is .Some(h) {
+                if !out.is_empty() { out.push("\n") }
+                out.push(h)
+            }
+        }
+        at = end + 1
+    }
+    out
+}
+
+/// The text of `line` when it is a heading of at most `max` levels.
+pub fn heading(line: str, max: u64) -> Option<view str> {
+    let b: [u8] = line
+    let at: u64 = 0
+    while at < b.len() && b[at] == '#' { at += 1 }
+    if at == 0 || at > max || at >= b.len() { return .None }
+    if !wikid.unicode.is_space(wikid.unicode.decode(b, at).c) { return .None }
+    let h = wikid.unicode.trim(line[at..])
+    if h.is_empty() { .None } else { .Some(h) }
+}
+
+/// The first level-one heading, or `fallback`.
+pub fn title(body: str, fallback: str) -> str {
+    let b: [u8] = body
+    let at: u64 = 0
+    while at < b.len() {
+        let end = std.bytes.find_byte(b, at, b.len(), '\n')
+        if b[at] == '#' {
+            if heading(body[at..end], 1) is .Some(h) { return h.to_owned() }
+        }
+        at = end + 1
+    }
+    fallback.clone()
+}
+
+/// The first line of prose, at most 220 characters long.
+pub fn summary(body: str) -> str {
+    let b: [u8] = body
+    let at: u64 = 0
+    while at < b.len() {
+        let end = std.bytes.find_byte(b, at, b.len(), '\n')
+        let line = wikid.unicode.trim(body[at..end])
+        if !line.is_empty() && !line.starts_with("#") && !line.starts_with("<!--") {
+            let text = wikid.unicode.collapse(line)
+            return text[..wikid.unicode.unit_offset(text, 220)].clone()
+        }
+        at = end + 1
+    }
+    ""
+}
+
+test "frontmatter fields" {
+    let page = "---\ntitle: \"A: b\"\nstatus: active\nn: 3\nrelations:\n  related: [a/b, c/d]\nsources:\n  - x/y\n---\n# Head\n\nBody\n"
+    let s = split(page)
+    assert s.present && page[s.body_from..].starts_with("# Head")
+    let m = parse(page[s.yaml_from..s.yaml_to])
+    assert m.text("title") == .Some("A: b") && m.text("status") == .Some("active") && m.text("n") == .None
+    assert m.relation("related").len() == 2 && m.list("sources").len() == 1
+    assert parse("a: [").error.is_some()
+}
+
+test "headings, title and summary" {
+    let body = "intro  text\n# One \n## Two\n#No\n####### Seven\n"
+    assert headings(body) == "One\nTwo" && title(body, "x") == "One" && title("none", "x") == "x"
+    assert summary("# T\n\n<!-- c -->\n  a   b\n") == "a b"
+}

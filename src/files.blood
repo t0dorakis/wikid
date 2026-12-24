@@ -1,0 +1,98 @@
+/// Reads files and walks folders without leaving the repository.
+namespace wikid.files
+
+/// The text of the file at `path`. Bytes that aren't UTF-8 are replaced.
+pub fn read(path: str) -> Option<str> needs { std.sys.Fs } {
+    let b = std.bytes.Bytes.new()
+    try { std.sys.Fs.read_into(path, mut b)? } catch { std.sys.IoError { .. } => return .None }
+    .Some(b.into_str_lossy())
+}
+
+/// Whether anything is at `path`.
+pub fn exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+}
+
+/// Writes a new file and its folders. Refuses to replace a file; `shown` names it in messages.
+pub fn create(path: str, text: str, shown: str) needs { std.sys.Fs } fails { wikid.Failure } {
+    if exists(path) { fail wikid.Failure.conflict("$shown already exists") }
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+        std.sys.write_text(path, text)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail wikid.Failure.runtime("cannot write $shown: $kind"),
+    }
+}
+
+/// The names of the regular files directly in `dir`, sorted. Follows links that stay in `root`.
+pub fn names(root: str, dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return out }
+    entries.sort_by { a, b => a.name.cmp(b.name) }
+    for e in entries {
+        if e.kind is .File || (e.kind is .Symlink && target_kind(root, std.path.join(dir, e.name)) is .File) {
+            out.push(e.name.clone())
+        }
+    }
+    out
+}
+
+/// What the link at `path` leads to. A broken link, or one that leaves `root`, counts as `Other`.
+priv fn target_kind(root: str, path: str) -> std.sys.FileKind needs { std.sys.Fs } {
+    let .Some(real) = wikid.contract.contained(root, path) else { return .Other }
+    let st = std.sys.Fs.stat(real) catch { std.sys.IoError { .. } => return .Other }
+    st.kind
+}
+
+/// Whether `path` is a regular file, or a link to one.
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    st.kind is .File
+}
+
+/// The files and folders below one folder.
+///
+/// A link to a folder is followed once, and only when it stays in `root` and leads to a folder
+/// that the walk doesn't cover anyway.
+pub struct Walk {
+    pub root: str
+    pub skip_hidden: bool = false
+    /// The real path of every folder a walk started from.
+    pub covered: Vec<str>
+    pub files: Vec<str> = []
+    /// Folders that can't be listed.
+    pub unread: Vec<str> = []
+}
+
+/// Adds every regular file below `dir`, folder by folder in name order.
+pub fn Walk.enter(mut w: Walk, dir: str) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { .. } => {
+            w.unread.push(dir.clone())
+            return
+        },
+    }
+    entries.sort_by { a, b => a.name.cmp(b.name) }
+    for e in entries {
+        if e.kind is .Other || (w.skip_hidden && e.name.starts_with(".")) { continue }
+        w.add(e, "$dir/${e.name}")
+    }
+}
+
+/// Adds one entry of a folder, and everything below it.
+pub fn Walk.add(mut w: Walk, e: std.sys.DirEntry, move path: str) needs { std.sys.Fs } {
+    match e.kind {
+        .File => w.files.push(path),
+        .Dir => w.enter(path),
+        .Symlink => {
+            let .Some(real) = wikid.contract.contained(w.root, path) else { return }
+            let st = std.sys.Fs.stat(real) catch { std.sys.IoError { .. } => return }
+            if st.kind is .File { w.files.push(path) } else if st.kind is .Dir {
+                for known in w.covered { if wikid.contract.within(known, real) { return } }
+                w.covered.push(real)
+                w.enter(path)
+            }
+        },
+        .Other => {},
+    }
+}

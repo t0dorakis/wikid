@@ -1,0 +1,487 @@
+/// `wikid lint`: checks pages, links, the event log and the index.
+namespace wikid.lint
+
+const WARN_AFTER_DAYS: i64 = 7
+const ERROR_AFTER_DAYS: i64 = 30
+const REQUIRED_FIELDS: [str; 7] = ["title", "type", "created", "updated", "status", "immutable", "relations"]
+
+/// One problem. `at` is a path below the wiki root.
+pub struct Finding { pub is_error: bool, pub at: str, pub message: str }
+
+/// Everything one run found.
+pub struct Report { pub pages: u64, pub findings: Vec<Finding> }
+
+/// How many findings are errors.
+pub fn Report.errors(r: Report) -> u64 {
+    let n: u64 = 0
+    for f in r.findings { if f.is_error { n += 1 } }
+    n
+}
+
+priv fn error(mut out: Vec<Finding>, at: str, move message: str) {
+    out.push(Finding { is_error: true, at: at.clone(), message: move message })
+}
+
+/// One slug named in the metadata.
+priv struct Reference { label: str, target: str }
+
+/// What the checks across pages need from one page.
+priv struct Page {
+    path: str
+    slug: str
+    tail: str
+    findings: Vec<Finding>
+    references: Vec<Reference>
+    wikilinks: Vec<str>
+    links: Vec<str>
+    /// Days since 1970, from the last known date.
+    day: Option<i64>
+}
+
+/// Runs every check.
+pub fn run(c: wikid.contract.Contract) -> Report needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let findings: Vec<Finding> = []
+    let paths = page_paths(c, mut findings)
+    let pages = std.tasks.par_map_dynamic(paths, 8) { path => read_page(c, path) }
+    for p in pages { for f in p.findings { findings.push(f.clone()) } }
+    let slugs = Slugs.of(pages)
+    check_unique(slugs, mut findings)
+    for p in pages {
+        for r in p.references {
+            if !slugs.known.contains_str(r.target) {
+                error(mut findings, p.path, "${r.label}: \"${r.target}\" does not resolve to any page")
+            }
+        }
+    }
+    for p in pages { check_wikilinks(p, slugs, mut findings) }
+    let today = std.sys.Clock.wall().ns.div_floor(86_400_000_000_000)
+    check_connected(c, pages, slugs, today, mut findings)
+    check_log(c, mut findings)
+    check_index(c, mut findings)
+    check_documents(c, mut findings)
+    Report { pages: pages.len(), findings }
+}
+
+/// Every page to check. Markdown right below the wiki root is an error of its own.
+priv fn page_paths(c: wikid.contract.Contract, mut findings: Vec<Finding>) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let walk = wikid.files.Walk { root: c.wiki.absolute.clone(), covered: [c.wiki.absolute.clone()] }
+    walk.enter(c.wiki.absolute)
+    for path in walk.unread { error(mut findings, c.wiki_relative(path), "folder cannot be read") }
+    for file in walk.files {
+        let path = c.wiki_relative(file)
+        if !path.ends_with(".md") || path == c.schema.path || path == c.index.path { continue }
+        if !path.contains("/") {
+            error(mut findings, path, "governed Markdown must live in its type folder; the wiki root is structural")
+            continue
+        }
+        let name = std.path.file_name_view(path) ?? ""
+        let is_artifact = path.starts_with("${c.threads.path}/") || path.starts_with("${c.visualizations.path}/")
+        if name == "_README.md" || name.ends_with(".conversation.md") || is_artifact { continue }
+        out.push(path)
+    }
+    out
+}
+
+priv fn read_page(c: wikid.contract.Contract, path: str) -> Page needs { std.sys.Fs } {
+    let slug: str = path[..path.len() - 3].clone()
+    let p = Page {
+        path: path.clone(), slug: slug.clone(), tail: (std.path.file_name_view(slug) ?? "").to_owned(),
+        findings: [], references: [], wikilinks: [], links: [], day: .None,
+    }
+    let expected = c.type_for(path)
+    let folder: view str = std.path.parent_view(path) ?? ""
+    if expected.is_none() {
+        error(mut p.findings, path, "governed Markdown folder $folder is not mapped to a page type")
+    }
+    let .Some(text) = wikid.files.read(std.path.join(c.wiki.absolute, path)) else {
+        error(mut p.findings, path, "page cannot be read")
+        return p
+    }
+    let parts = wikid.frontmatter.split(text)
+    let body: view str = text[parts.body_from..]
+    read_links(body, mut p)
+    if !parts.present {
+        error(mut p.findings, path, "missing frontmatter")
+    } else {
+        let m = wikid.frontmatter.parse(text[parts.yaml_from..parts.yaml_to])
+        if m.error is .Some(why) {
+            error(mut p.findings, path, "invalid YAML in frontmatter: $why")
+        } else {
+            check_metadata(c, m, body, mut p)
+        }
+    }
+    if expected is .Some(t) {
+        if t.date_prefix && !is_dated_slug(p.tail) {
+            error(mut p.findings, path, "$folder/ pages must use YYYY-MM-DD-slug.md filenames")
+        }
+    }
+    p
+}
+
+priv fn is_dated_slug(s: str) -> bool {
+    let b: [u8] = s
+    b.len() > 11 && wikid.manifest.is_date_at(b, 0) && b[10] == '-' && b[11] != '-' && is_slug(b[11..])
+}
+
+priv fn is_slug(b: [u8]) -> bool {
+    for x in b { if !std.text.is_ascii_lower(x) && !std.text.is_ascii_digit(x) && x != '-' { return false } }
+    b.len() > 0
+}
+
+/// The text of a single value, whatever its type.
+priv fn shown(m: wikid.frontmatter.Metadata, key: str) -> Option<str> {
+    let .Some(id) = m.get(key) else { return .None }
+    m.doc.as_str(id)
+}
+
+priv fn boolean(m: wikid.frontmatter.Metadata, key: str) -> Option<bool> {
+    let .Some(id) = m.get(key) else { return .None }
+    if !(m.doc.scalar_style(id) is .Plain) { return .None }
+    match m.doc.as_str(id) ?? "" {
+        "true" | "True" | "TRUE" => .Some(true),
+        "false" | "False" | "FALSE" => .Some(false),
+        _ => .None,
+    }
+}
+
+priv fn check_metadata(c: wikid.contract.Contract, m: wikid.frontmatter.Metadata, body: str, mut p: Page) {
+    let path = p.path.clone()
+    for key in REQUIRED_FIELDS {
+        if m.get(key).is_none() { error(mut p.findings, path, "frontmatter missing required field: $key") }
+    }
+    let kind = shown(m, "type") ?? ""
+    if !kind.is_empty() {
+        if c.page_type(kind).is_none() {
+            let names: Vec<str> = []
+            for t in c.page_types { names.push(t.name.clone()) }
+            error(mut p.findings, path, "invalid type: \"$kind\" (allowed: ${std.text.join(names, ", ")})")
+        }
+        if c.type_for(path) is .Some(t) {
+            if t.name != kind {
+                let folder: view str = std.path.parent_view(path) ?? ""
+                error(mut p.findings, path, "type mismatch: folder=$folder expects type=${t.name}, got type=$kind")
+            }
+        }
+    }
+    let immutable = boolean(m, "immutable")
+    if immutable.is_none() {
+        let got = match shown(m, "immutable") { .Some(s) => std.json.encode(s), .None => "nothing" }
+        error(mut p.findings, path, "immutable must be boolean (got: $got)")
+    }
+    let own = c.page_type(kind)
+    if own is .Some(t) {
+        if t.must_remain_mutable && immutable != .Some(false) {
+            error(mut p.findings, path, "$kind pages must remain mutable")
+        }
+    }
+    for name in wikid.contract.RELATION_KINDS {
+        let .Some(id) = m.relation_node(name) else { continue }
+        if m.doc.kind(id) is .Seq {
+            push_references(m.doc, id, "relations.$name", mut p.references)
+        } else {
+            error(mut p.findings, path, "relations.$name must be a list")
+        }
+    }
+    let has_sources = false
+    if m.get("sources") is .Some(id) {
+        if m.doc.kind(id) is .Seq {
+            has_sources = true
+            push_references(m.doc, id, "sources", mut p.references)
+        }
+    }
+    if own is .Some(t) {
+        if t.require_sources && !has_sources {
+            error(mut p.findings, path, "$kind page must have a sources: list in frontmatter (may be empty)")
+        }
+        if t.body is .Some(rules) {
+            if immutable != .Some(true) { check_sections(rules.required_sections, body, mut p) }
+        }
+    }
+    p.day = wikid.corpus.either(day_of(m, "updated"), day_of(m, "created"))
+}
+
+priv fn day_of(m: wikid.frontmatter.Metadata, key: str) -> Option<i64> {
+    let text = m.text(key) ?? ""
+    if text.len() != 10 { return .None }
+    let date = std.time.parse_date(text) catch { std.Malformed { .. } => return .None }
+    .Some(std.time.days_from_civil(date))
+}
+
+priv fn push_references(doc: yaml.Doc, list: yaml.NodeId, label: str, mut out: Vec<Reference>) {
+    for i in 0..doc.child_count(list) {
+        let target = ""
+        if doc.at(list, i) is .Some(item) {
+            if doc.resolve(item) is .Some(real) { target = doc.as_str(real) ?? "" }
+        }
+        out.push(Reference { label: label.clone(), target })
+    }
+}
+
+priv fn check_sections(required: Vec<str>, body: str, mut p: Page) {
+    if required.is_empty() { return }
+    let found: Set<str> = Set.new()
+    for line in std.text.split_views(body, "\n") {
+        if !line.starts_with("##") { continue }
+        if wikid.frontmatter.heading(line, 2) is .Some(h) { let _ = found.insert(h.to_owned()) }
+    }
+    let path = p.path.clone()
+    for name in required {
+        if !found.contains(name) { error(mut p.findings, path, "missing required body section: ## $name") }
+    }
+}
+
+/// Collects `[[wikilinks]]` and link targets from the Markdown in `body`. Code doesn't count.
+priv fn read_links(body: str, mut p: Page) {
+    if !body.contains("[") { return }
+    md.parse_events(body, .CommonMark) { batch, inlines =>
+        for block in batch.events {
+            let span = match block {
+                .Heading { text, .. } => text,
+                .Para { text, .. } => text,
+                _ => continue,
+            }
+            let prose = span.slice(batch.text)
+            if std.bytes.find_byte(prose, 0, prose.len(), '[') == prose.len() { continue }
+            let run = ""
+            inlines.parse(prose) { ev =>
+                match ev {
+                    .Text { text } => run.push(std.text.from_utf8_lossy(text)),
+                    other => {
+                        push_wikilinks(run, mut p.wikilinks)
+                        run = ""
+                        match other {
+                            .Link { dest, .. } => p.links.push(std.text.from_utf8_lossy(dest)),
+                            .Image { dest, .. } => p.links.push(std.text.from_utf8_lossy(dest)),
+                            _ => {},
+                        }
+                    },
+                }
+            }
+            push_wikilinks(run, mut p.wikilinks)
+        }
+    }
+}
+
+priv fn push_wikilinks(text: str, mut out: Vec<str>) {
+    let from: u64 = 0
+    loop {
+        let open = text.find_from("[[", from) catch { NotFound { .. } => return }
+        let b: [u8] = text
+        let end = open + 2
+        while end < b.len() && (std.text.is_ascii_lower(b[end]) || std.text.is_ascii_digit(b[end]) || b[end] == '/' || b[end] == '-') {
+            end += 1
+        }
+        let is_link = end > open + 2 && std.text.is_ascii_alnum(b[open + 2]) && text[end..].starts_with("]]")
+        if is_link { out.push(text[open + 2..end].clone()) }
+        from = if is_link { end + 2 } else { open + 1 }
+    }
+}
+
+/// Finds pages by full slug or by the last part of one.
+priv struct Slugs { known: Map<str, u64>, tails: Map<str, u64>, groups: Vec<Vec<str>> }
+
+priv fn Slugs.of(pages: Vec<Page>) -> Slugs {
+    let out = Slugs { known: Map.new(), tails: Map.new(), groups: [] }
+    for i in 0..pages.len() {
+        out.known.insert(pages[i].slug.clone(), i)
+        let g = out.tails.ensure_str(pages[i].tail, out.groups.len())
+        if g == out.groups.len() { out.groups.push([]) }
+        out.groups[g].push(pages[i].slug.clone())
+    }
+    out
+}
+
+/// The slugs that `[[target]]` can mean.
+priv fn Slugs.resolve(s: Slugs, target: str) -> Vec<str> {
+    if s.known.contains_str(target) { return [target.clone()] }
+    if s.tails.get_cloned_str(target) is .Some(g) { return s.groups[g].clone() }
+    []
+}
+
+priv fn check_unique(s: Slugs, mut findings: Vec<Finding>) {
+    for group in s.groups {
+        if group.len() < 2 { continue }
+        let tail = std.path.file_name_view(group[0]) ?? ""
+        let all = std.text.join(group, ", ")
+        error(mut findings, "(global)", "slug tail \"$tail\" appears in several folders: $all")
+    }
+}
+
+priv fn check_wikilinks(p: Page, s: Slugs, mut findings: Vec<Finding>) {
+    for target in p.wikilinks {
+        let found = s.resolve(target)
+        if found.is_empty() {
+            findings.push(Finding { is_error: false, at: p.path.clone(), message: "broken soft wikilink: [[$target]]" })
+        } else if found.len() > 1 {
+            error(mut findings, p.path, "ambiguous soft wikilink [[$target]] resolves to: ${std.text.join(found, ", ")}")
+        }
+    }
+}
+
+/// The slug a Markdown link leads to, when it leads into the wiki.
+priv fn link_slug(c: wikid.contract.Contract, page: str, link: str) -> str {
+    let target: str = wikid.unicode.trim(link).to_owned()
+    let stops: [u8; 2] = ['#', '?']
+    for stop in stops {
+        let end = std.bytes.find_byte(target, 0, target.len(), stop)
+        target = target[..end].clone()
+    }
+    if target.is_empty() || target.contains("://") || target.starts_with("mailto:") { return "" }
+    let root = "${c.wiki.path}/"
+    let path = if target.starts_with("/") {
+        target[1..].clone()
+    } else if target.starts_with(root) {
+        target[root.len()..].clone()
+    } else if target.starts_with("./") || target.starts_with("../") {
+        std.path.normalize(std.path.join(std.path.parent(page) ?? "", target))
+    } else {
+        target
+    }
+    if path.ends_with(".md") { path[..path.len() - 3].clone() } else { path }
+}
+
+/// Reports old pages that nothing links to and that link to nothing.
+priv fn check_connected(
+    c: wikid.contract.Contract, pages: Vec<Page>, s: Slugs, today: i64, mut findings: Vec<Finding>,
+) {
+    let linked: Vec<bool> = []
+    for _ in pages { linked.push(false) }
+    for i in 0..pages.len() {
+        let targets: Vec<str> = []
+        for r in pages[i].references { targets.push(r.target.clone()) }
+        for w in pages[i].wikilinks {
+            let found = s.resolve(w)
+            if found.len() == 1 { targets.push(found[0].clone()) }
+        }
+        for l in pages[i].links { targets.push(link_slug(c, pages[i].path, l)) }
+        for t in targets {
+            if s.known.get_cloned_str(t) is .Some(j) {
+                linked[i] = true
+                linked[j] = true
+            }
+        }
+    }
+    for i in 0..pages.len() {
+        if linked[i] { continue }
+        let .Some(day) = pages[i].day else { continue }
+        let age = today - day
+        if age < WARN_AFTER_DAYS { continue }
+        findings.push(Finding {
+            is_error: age >= ERROR_AFTER_DAYS,
+            at: pages[i].path.clone(),
+            message: "disconnected page has no typed relation/source edge or wiki link after $age day(s); connect it or archive/remove it",
+        })
+    }
+}
+
+priv fn check_log(c: wikid.contract.Contract, mut findings: Vec<Finding>) needs { std.sys.Fs, std.tasks.Tasks } {
+    let .Some(log) = c.chronology else { return }
+    let walk = wikid.files.Walk { root: c.wiki.absolute.clone(), covered: [log.absolute.clone()] }
+    walk.enter(log.absolute)
+    let parts = std.tasks.par_map_dynamic(walk.files, 16) { file => check_events(c, log, file) }
+    for part in move parts { for f in move part { findings.push(f) } }
+}
+
+/// Checks one event file.
+priv fn check_events(c: wikid.contract.Contract, log: wikid.contract.Chronology, file: str) -> Vec<Finding>
+    needs { std.sys.Fs } {
+    let findings: Vec<Finding> = []
+    if !file.ends_with(".jsonl") { return findings }
+    let path = c.wiki_relative(file)
+    if !is_event_name(std.path.file_name_view(file) ?? "") {
+        error(mut findings, path, "${log.path}/ files must use YYYY-MM-DD-HHMMSS-slug.jsonl filenames")
+    }
+    let text = wikid.files.read(file) ?? ""
+    let line_no: u64 = 0
+    let events: u64 = 0
+    for line in std.text.split_views(text, "\n") {
+        line_no += 1
+        if line.is_empty() { continue }
+        events += 1
+        let event = std.json.Value.parse(line) catch {
+            std.json.Bad { .. } => {
+                error(mut findings, path, "line $line_no is not valid JSON")
+                continue
+            },
+        }
+        for field in ["timestamp", "kind", "summary"] {
+            if wikid.chronology.text_at(event, field).is_empty() {
+                error(mut findings, path, "line $line_no missing string field: $field")
+            }
+        }
+        if event.get_view("@type").is_some() && wikid.chronology.text_at(event, "@type") != log.kind {
+            error(mut findings, path, "line $line_no @type must be ${log.kind} when present")
+        }
+    }
+    if events == 0 { error(mut findings, path, "log event stream is empty") }
+    findings
+}
+
+priv fn is_event_name(name: str) -> bool {
+    let b: [u8] = name
+    if b.len() < 25 || !wikid.manifest.is_date_at(b, 0) || b[10] != '-' || b[17] != '-' || b[18] == '-' { return false }
+    for i in 11..17 { if !std.text.is_ascii_digit(b[i]) { return false } }
+    is_slug(b[18..b.len() - 6])
+}
+
+priv fn check_index(c: wikid.contract.Contract, mut findings: Vec<Finding>) needs { std.sys.Fs } {
+    let text = wikid.files.read(c.index.absolute) ?? ""
+    let first = text[..std.bytes.find_byte(text, 0, text.len(), '\n')].clone()
+    let heading = if first.starts_with("# ") { first[2..].clone() } else { c.display_name.clone() }
+    if text != c.render_index(heading) {
+        error(mut findings, c.index.path, "must be the exact sorted map of configured wiki directories and structural files")
+    }
+}
+
+priv fn check_documents(c: wikid.contract.Contract, mut findings: Vec<Finding>) needs { std.sys.Fs } {
+    let all: Vec<wikid.contract.Place> = [c.schema.clone()]
+    for d in c.documents { all.push(d.clone()) }
+    for d in all {
+        if !wikid.files.is_file(d.absolute) {
+            error(mut findings, d.path, "configured contract must exist as a regular file")
+        }
+    }
+}
+
+/// The report as a value to print.
+pub fn Report.to_value(r: Report) -> std.json.Value {
+    let list = std.buf.new<std.json.Value>()
+    for f in r.findings {
+        let o = wikid.output.object()
+        o.push("lvl", .Str(if f.is_error { "ERROR" } else { "WARN" }))
+        o.push("where", .Str(f.at.clone()))
+        o.push("msg", .Str(f.message.clone()))
+        list.push(o.finish())
+    }
+    let errors = r.errors()
+    let o = wikid.output.object()
+    o.push("errors", std.json.Value.from_u64(errors))
+    o.push("warnings", std.json.Value.from_u64(r.findings.len() - errors))
+    o.push("pages", std.json.Value.from_u64(r.pages))
+    o.push("findings", .List(move list))
+    o.finish()
+}
+
+/// The findings as lines of text, for a failed run.
+pub fn Report.to_text(r: Report) -> str {
+    let out = ""
+    for f in r.findings { out.push("${if f.is_error { "ERROR" } else { "WARN" }} ${f.at}: ${f.message}\n") }
+    let errors = r.errors()
+    out.push("\n$errors error(s), ${r.findings.len() - errors} warning(s) across ${r.pages} page(s).")
+    out
+}
+
+test "file names of dated pages and events" {
+    assert is_dated_slug("2026-01-02-a-page") && !is_dated_slug("2026-01-02") && !is_dated_slug("2026-01-02--a") && !is_dated_slug("a-page")
+    assert is_event_name("2026-01-02-030405-research-x.jsonl") && !is_event_name("2026-01-02-research-x.jsonl")
+}
+
+test "links come from prose, not from code" {
+    let p = Page {
+        path: "a/b.md", slug: "a/b", tail: "b", findings: [], references: [], wikilinks: [], links: [], day: .None,
+    }
+    read_links("See [[c/d]] and `[[e/f]]` and [x](../g/h.md#i) and [y][r].\n\n```\n[[k/l]]\n```\n\n[r]: /m/n.md\n", mut p)
+    assert std.text.join(p.wikilinks, "|") == "c/d"
+    assert std.text.join(p.links, "|") == "../g/h.md#i|/m/n.md"
+}

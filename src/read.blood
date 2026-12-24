@@ -1,0 +1,87 @@
+/// `wikid read`: a window of text from one exact path.
+namespace wikid.read
+
+pub const DEFAULT_LIMIT: u64 = 12000
+pub const MAX_LIMIT: u64 = 20000
+const MAX_BYTES: u64 = 8 * 1024 * 1024
+
+/// Part of a file, measured in Unicode characters.
+pub struct Window {
+    pub path: str
+    pub total: u64
+    pub offset: u64
+    pub end: u64
+    pub content: str
+}
+
+/// Reads `limit` characters from `offset` on. Only the wiki and the configured documents are open.
+pub fn run(c: wikid.contract.Contract, path: str, offset: u64, limit: u64) -> Window
+    needs { std.sys.Fs } fails { wikid.Failure } {
+    if limit < 1 || limit > MAX_LIMIT { fail wikid.Failure.usage("Limit must be an integer from 1 to $MAX_LIMIT") }
+    if !wikid.contract.is_safe_path(path) {
+        fail wikid.Failure.usage("path must be an exact repository-relative path")
+    }
+    let real = allowed(c, path)?
+    let st = std.sys.Fs.stat(real) catch { _ => fail wikid.Failure.usage("path cannot be read: $path") }
+    if !(st.kind is .File) { fail wikid.Failure.usage("path is not a regular file: $path") }
+    if st.len > MAX_BYTES { fail wikid.Failure.usage("path exceeds the $MAX_BYTES-byte text-read limit: $path") }
+    let text = std.sys.Fs.read_text(real) catch {
+        std.Malformed { .. } => fail wikid.Failure.usage("path is not valid UTF-8 text: $path"),
+        _ => fail wikid.Failure.usage("path cannot be read: $path"),
+    }
+    if std.bytes.find_byte(text, 0, text.len(), 0) < text.len() {
+        fail wikid.Failure.usage("path contains binary NUL bytes: $path")
+    }
+    cut(path, text, offset, limit)
+}
+
+/// The real path behind `path`, when both lie inside the readable part of the repository.
+priv fn allowed(c: wikid.contract.Contract, path: str) -> str needs { std.sys.Fs } fails { wikid.Failure } {
+    let is_document = false
+    for d in c.documents { if d.path == path { is_document = true } }
+    let in_wiki = wikid.contract.within(c.relative(c.wiki.absolute), path)
+    let .Some(real) = wikid.contract.contained(c.root, std.path.join(c.root, path)) else {
+        fail wikid.Failure.usage("path does not resolve to a file in the repository: $path")
+    }
+    if !is_document && !(in_wiki && wikid.contract.within(c.wiki.absolute, real)) {
+        fail wikid.Failure.usage("path is outside the configured wiki and repository contracts: $path")
+    }
+    real
+}
+
+priv fn cut(path: str, text: str, offset: u64, limit: u64) -> Window {
+    let b: [u8] = text
+    let from = b.len()
+    let to = b.len()
+    let total: u64 = 0
+    let stop = offset.saturating_add(limit)
+    for i in 0..b.len() {
+        if b[i] & 0xc0 == 0x80 { continue }
+        if total == offset { from = i }
+        if total == stop { to = i }
+        total += 1
+    }
+    let start = std.num.min(offset, total)
+    Window {
+        path: path.clone(), total, offset: start, end: std.num.min(stop, total), content: text[from..to].clone(),
+    }
+}
+
+/// The result as a value to print.
+pub fn Window.to_value(w: Window) -> std.json.Value {
+    let o = wikid.output.object()
+    o.push("path", .Str(w.path.clone()))
+    o.push("totalCharacters", std.json.Value.from_u64(w.total))
+    o.push("offset", std.json.Value.from_u64(w.offset))
+    o.push("endOffset", std.json.Value.from_u64(w.end))
+    o.push("nextOffset", if w.end < w.total { std.json.Value.from_u64(w.end) } else { .Null })
+    o.push("content", .Str(w.content.clone()))
+    o.finish()
+}
+
+test "windows count characters, not bytes" {
+    let w = cut("p", "aä😀b", 1, 2)
+    assert w.content == "ä😀" && w.total == 4 && w.offset == 1 && w.end == 3
+    let past = cut("p", "ab", 5, 2)
+    assert past.content == "" && past.offset == 2 && past.end == 2
+}

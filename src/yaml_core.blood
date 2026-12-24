@@ -1,0 +1,51 @@
+/// Which plain YAML scalars are strings under the YAML 1.2 core schema.
+namespace wikid.yaml_core
+
+/// Whether the plain scalar `s` is a string, not a null, a boolean or a number.
+pub fn is_string(s: str) -> bool {
+    match s {
+        "" | "~" | "null" | "Null" | "NULL" => return false,
+        "true" | "True" | "TRUE" | "false" | "False" | "FALSE" => return false,
+        ".nan" | ".NaN" | ".NAN" => return false,
+        _ => {},
+    }
+    let b: [u8] = s
+    if (s.starts_with("0o") || s.starts_with("0x")) && b.len() > 2 {
+        for x in b[2..] {
+            let ok = if b[1] == 'o' { x >= '0' && x <= '7' } else { std.text.is_ascii_hexdigit(x) }
+            if !ok { return true }
+        }
+        return false
+    }
+    let at: u64 = if b[0] == '-' || b[0] == '+' { 1 } else { 0 }
+    let rest: view str = s[at..]
+    if rest == ".inf" || rest == ".Inf" || rest == ".INF" { return false }
+    !is_number(b[at..])
+}
+
+/// Digits with an optional fraction and exponent.
+priv fn is_number(b: [u8]) -> bool {
+    let at: u64 = 0
+    while at < b.len() && std.text.is_ascii_digit(b[at]) { at += 1 }
+    let digits = at
+    if at < b.len() && b[at] == '.' {
+        at += 1
+        let from = at
+        while at < b.len() && std.text.is_ascii_digit(b[at]) { at += 1 }
+        digits += at - from
+    }
+    if digits == 0 { return false }
+    if at < b.len() && (b[at] == 'e' || b[at] == 'E') {
+        at += 1
+        if at < b.len() && (b[at] == '-' || b[at] == '+') { at += 1 }
+        let from = at
+        while at < b.len() && std.text.is_ascii_digit(b[at]) { at += 1 }
+        if at == from { return false }
+    }
+    at == b.len()
+}
+
+test "core schema scalars" {
+    assert is_string("2026-12-24") && is_string("active") && is_string("1.2.3") && is_string("-") && is_string("0x")
+    assert !is_string("12") && !is_string("-1.5e3") && !is_string("true") && !is_string("~") && !is_string("0x1F")
+}

@@ -1,0 +1,112 @@
+/// `wikid init`: the smallest wiki that passes `lint`.
+namespace wikid.scaffold
+
+const ATTRIBUTES: str = ".gitattributes"
+
+/// The configuration a repository starts with when it has none.
+pub const STARTER_CONFIG: str = """
+{
+  "version": 1,
+  "repository": { "name": "my-project", "displayName": "My project" },
+  "wiki": { "root": "wiki", "schema": "SCHEMA.md", "index": "index.md" },
+  "repositoryContracts": [],
+  "pageTypes": {
+    "concept": {
+      "folder": "concepts",
+      "datePrefix": false,
+      "sourceList": { "scaffold": true, "required": false }
+    },
+    "decision": {
+      "folder": "decisions",
+      "datePrefix": true,
+      "sourceList": { "scaffold": true, "required": false },
+      "body": {
+        "requiredSections": ["Context", "Decision", "Consequences"],
+        "template": "# {{title}}\\n\\n## Context\\n\\nTODO\\n\\n## Decision\\n\\nTODO\\n\\n## Consequences\\n\\nTODO\\n"
+      }
+    },
+    "guide": {
+      "folder": "guides",
+      "datePrefix": false,
+      "sourceList": { "scaffold": false, "required": false }
+    },
+    "research": {
+      "folder": "research",
+      "datePrefix": true,
+      "sourceList": { "scaffold": true, "required": true }
+    }
+  },
+  "chronology": {
+    "enabled": true,
+    "path": "log",
+    "vocabulary": { "@context": "https://schema.org", "@type": "Action" }
+  },
+  "artifacts": { "threads": "threads", "visualizations": "visualizations" },
+  "orient": {
+    "sections": [
+      { "id": "decisions", "pageType": "decision", "limit": 5 },
+      { "id": "guides", "pageType": "guide", "limit": 5 }
+    ],
+    "includeArtifacts": true
+  }
+}
+"""
+
+/// Creates the wiki, and a configuration when there is none yet.
+pub fn run(config: Option<str>, title: Option<str>, dry_run: bool) -> std.json.Value
+    needs { std.sys.Fs } fails { wikid.Failure } {
+    let has_config = config.is_some() || wikid.contract.discover()?.is_some()
+    let c = if has_config {
+        wikid.contract.load(config)?
+    } else {
+        let here = std.sys.Fs.resolve(".") catch { e => fail wikid.Failure.io(e) }
+        wikid.contract.parse(STARTER_CONFIG, std.path.join(here, wikid.contract.CONFIG_NAME))?
+    }
+    let wiki = c.relative(c.wiki.absolute)
+    if wikid.files.exists(c.wiki.absolute) { fail wikid.Failure.conflict("$wiki already exists") }
+
+    let paths: Vec<str> = []
+    let texts: Vec<str> = []
+    if !has_config {
+        paths.push(wikid.contract.CONFIG_NAME.clone())
+        texts.push(STARTER_CONFIG.clone())
+    }
+    paths.push(c.relative(c.index.absolute))
+    texts.push(c.render_index(title ?? "Knowledge Wiki"))
+    paths.push(c.relative(c.schema.absolute))
+    texts.push("# Wiki Schema\n\nThis is the local knowledge contract for pages under `$wiki/`. Keep the rules for meaning here. `wikid lint` checks the mechanical ones.\n")
+    for folder in c.folders() {
+        paths.push("$wiki/$folder/.gitkeep")
+        texts.push("")
+    }
+    if !dry_run {
+        for i in 0..paths.len() { wikid.files.create(std.path.join(c.root, paths[i]), texts[i], paths[i])? }
+    }
+    if c.chronology is .Some(log) {
+        if !dry_run { mark_generated(c.root, c.relative(log.absolute))? }
+        paths.push(ATTRIBUTES.clone())
+    }
+    let o = wikid.output.object()
+    o.push("dryRun", .Bool(dry_run))
+    o.push("path", .Str(wiki))
+    o.push("files", wikid.output.strings(paths))
+    o.push("written", .Bool(!dry_run))
+    o.finish()
+}
+
+/// Tells GitHub to fold log files in diffs.
+priv fn mark_generated(root: str, folder: str) needs { std.sys.Fs } fails { wikid.Failure } {
+    let rule = "$folder/**.jsonl linguist-generated=true"
+    let path = std.path.join(root, ATTRIBUTES)
+    let text = ""
+    try {
+        if std.sys.Fs.exists(path)? { text = std.sys.Fs.read_text(path)? }
+        if text.contains(rule) { return }
+        if !text.is_empty() && !text.ends_with("\n") { text.push("\n") }
+        text.push("# One file per wiki event. GitHub folds them in diffs.\n$rule\n")
+        std.sys.Fs.write_atomic(path, text)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail wikid.Failure.runtime("cannot update $ATTRIBUTES: $kind"),
+        std.Malformed { .. } => fail wikid.Failure.runtime("cannot update $ATTRIBUTES: not UTF-8 text"),
+    }
+}

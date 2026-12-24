@@ -1,0 +1,186 @@
+/// `wikid orient` and `wikid catalog`: lists of pages without a search.
+namespace wikid.overview
+
+const ARTIFACT_LIMIT: u64 = 5
+const FOLLOW_UP_LIMIT: u64 = 50
+
+priv struct Entry { path: str, title: str, kind: str, status: Option<str>, updated: Option<str> }
+
+/// Newest first, then by path. Entries without a date come last.
+priv fn sort_entries(mut entries: Vec<Entry>) {
+    entries.sort_by { a, b =>
+        match (a.updated, b.updated) {
+            (.Some(x), .Some(y)) => y.cmp(x).then(a.path.cmp(b.path)),
+            (.Some(_), .None) => Ordering.Less,
+            (.None, .Some(_)) => Ordering.Greater,
+            (.None, .None) => a.path.cmp(b.path),
+        }
+    }
+}
+
+priv fn entry_of(it: wikid.corpus.Item) -> Entry {
+    Entry {
+        path: it.path.clone(), title: it.title.clone(), kind: it.kind.clone(), status: it.status.clone(),
+        updated: it.updated.clone(),
+    }
+}
+
+priv fn section_value(entries: Vec<Entry>, limit: u64, more: str) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for i in 0..std.num.min(limit, entries.len()) {
+        let o = wikid.output.object()
+        o.push("path", .Str(entries[i].path.clone()))
+        o.push("title", .Str(entries[i].title.clone()))
+        o.push("type", .Str(entries[i].kind.clone()))
+        o.push("status", wikid.output.optional(entries[i].status))
+        o.push("updated", wikid.output.optional(entries[i].updated))
+        items.push(o.finish())
+    }
+    let o = wikid.output.object()
+    o.push("items", .List(move items))
+    o.push("followUp", if entries.len() > limit { .Str(more.clone()) } else { .Null })
+    o.finish()
+}
+
+/// The configured starting points: documents, the newest pages of some types, recent artifacts.
+pub fn orient(c: wikid.contract.Contract) -> std.json.Value needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let corpus = wikid.corpus.load(c, .None)
+    let find = "${c.command} find \"<topic>\""
+    let o = wikid.output.object()
+    o.push("contracts", wikid.output.strings(c.document_paths()))
+    for s in c.sections {
+        let entries: Vec<Entry> = []
+        for it in corpus.items { if it.kind == s.page_type { entries.push(entry_of(it)) } }
+        sort_entries(mut entries)
+        let more = "${c.command} catalog --type ${s.page_type} --limit $FOLLOW_UP_LIMIT"
+        o.push(s.id, section_value(entries, s.limit, more))
+    }
+    if c.include_artifacts {
+        let which: Vec<u64> = []
+        for i in 0..corpus.items.len() { which.push(i) }
+        corpus.fill_dates(c, which)
+        let entries = recent_artifacts(corpus)
+        o.push("artifacts", section_value(entries, ARTIFACT_LIMIT, find))
+    }
+    o.push("find", .Str(find))
+    o.finish()
+}
+
+/// Every visualization, and every thread folder with the date of its newest file.
+priv fn recent_artifacts(corpus: wikid.corpus.Corpus) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    let at: Map<str, u64> = Map.new()
+    for it in corpus.items {
+        let .Some(updated) = it.updated else { continue }
+        if it.collection is .Some(folder) {
+            let i = at.ensure_str(folder, out.len())
+            if i == out.len() {
+                let title = (std.path.file_name_view(folder) ?? folder).to_owned()
+                out.push(Entry {
+                    path: folder.clone(), title, kind: "thread", status: .None, updated: .Some(updated.clone()),
+                })
+            } else if out[i].updated is .Some(known) {
+                if updated.cmp(known) == Ordering.Greater { out[i].updated = .Some(updated.clone()) }
+            }
+        } else if it.kind == "visualization" {
+            out.push(entry_of(it))
+        }
+    }
+    sort_entries(mut out)
+    out
+}
+
+/// Exact filters for `catalog`.
+pub struct Filters {
+    pub kind: Option<str> = .None
+    pub status: Option<str> = .None
+    pub source: Option<str> = .None
+    pub relation: Option<str> = .None
+    /// The most pages to list. Zero lists them all.
+    pub limit: Option<u64> = .None
+}
+
+/// The pages that pass every filter, newest first.
+pub fn catalog(c: wikid.contract.Contract, f: Filters) -> std.json.Value
+    needs { std.sys.Fs, std.tasks.Tasks } fails { wikid.Failure } {
+    let corpus = wikid.corpus.load(c, .None)
+    let pages: Vec<wikid.corpus.Item> = []
+    for it in move corpus.items { if it.page.is_some() { pages.push(it) } }
+    let known = wikid.corpus.Corpus { items: pages, scans: [] }
+    if f.kind is .Some(kind) { wikid.find.check_known("type", kind, known.kinds())? }
+    if f.status is .Some(status) { wikid.find.check_known("status", status, known.statuses())? }
+
+    let rows: Vec<Row> = []
+    for it in known.items { if admits(f, it) { rows.push(row_of(it)) } }
+    rows.sort_by { a, b => b.updated.cmp(a.updated).then(a.title.cmp(b.title)).then(a.path.cmp(b.path)) }
+    let limit = f.limit ?? 0
+    let count = if limit == 0 { rows.len() } else { std.num.min(limit, rows.len()) }
+    let list = std.buf.new<std.json.Value>()
+    for i in 0..count { list.push(rows[i].value.clone()) }
+
+    let o = wikid.output.object()
+    o.push("count", std.json.Value.from_u64(count))
+    o.push("filters", filters_value(f))
+    o.push("pages", .List(move list))
+    o.finish()
+}
+
+priv struct Row { updated: str, title: str, path: str, value: std.json.Value }
+
+priv fn admits(f: Filters, it: wikid.corpus.Item) -> bool {
+    let .Some(page) = it.page else { return false }
+    if f.kind is .Some(kind) { if it.kind != kind { return false } }
+    if f.status is .Some(status) { if (it.status ?? "") != status { return false } }
+    if f.source is .Some(source) { if !page.sources.contains(source) { return false } }
+    if f.relation is .Some(relation) { if !has_relation(page, relation) { return false } }
+    true
+}
+
+/// Whether `page` declares `filter`, written as `slug` or `kind:slug`.
+priv fn has_relation(page: wikid.corpus.Page, filter: str) -> bool {
+    for i in 0..wikid.contract.RELATION_KINDS.len() {
+        let kind: str = wikid.contract.RELATION_KINDS[i]
+        if filter.starts_with("$kind:") { return page.relations[i].contains(filter[kind.len() + 1..]) }
+    }
+    for list in page.relations { if list.contains(filter) { return true } }
+    false
+}
+
+priv fn row_of(it: wikid.corpus.Item) -> Row {
+    let created: Option<str> = .None
+    let slug = ""
+    let relations = wikid.output.object()
+    let sources = wikid.output.strings([])
+    if it.page is .Some(page) {
+        created = page.created.clone()
+        slug = page.slug.clone()
+        for i in 0..page.relations.len() {
+            relations.push(wikid.contract.RELATION_KINDS[i], wikid.output.strings(page.relations[i]))
+        }
+        sources = wikid.output.strings(page.sources)
+    }
+    let known = created ?? "unknown"
+    let updated = it.updated.clone() ?? known.clone()
+    let o = wikid.output.object()
+    o.push("path", .Str(it.path.clone()))
+    o.push("slug", .Str(slug))
+    o.push("title", .Str(it.title.clone()))
+    o.push("type", .Str(it.kind.clone()))
+    o.push("status", .Str(it.status.clone() ?? "unknown"))
+    o.push("created", .Str(known))
+    o.push("updated", .Str(updated.clone()))
+    o.push("summary", .Str(it.summary.clone()))
+    o.push("relations", relations.finish())
+    o.push("sources", sources)
+    Row { updated, title: it.title.clone(), path: it.path.clone(), value: o.finish() }
+}
+
+priv fn filters_value(f: Filters) -> std.json.Value {
+    let o = wikid.output.object()
+    if f.kind is .Some(s) { o.push("type", .Str(s.clone())) }
+    if f.status is .Some(s) { o.push("status", .Str(s.clone())) }
+    if f.source is .Some(s) { o.push("source", .Str(s.clone())) }
+    if f.relation is .Some(s) { o.push("relation", .Str(s.clone())) }
+    if f.limit is .Some(n) { o.push("limit", std.json.Value.from_u64(n)) }
+    o.finish()
+}

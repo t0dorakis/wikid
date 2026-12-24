@@ -1,0 +1,193 @@
+/// Turns a result into JSON or YAML text.
+namespace wikid.output
+
+/// How a result is printed.
+@derive(Copy, Eq, cli.Value)
+pub enum Format { Yaml, Json }
+
+/// `v` as text that ends in a line break.
+pub fn render(v: std.json.Value, format: Format) -> str {
+    let out = match format {
+        .Json => std.json.encode_pretty(v),
+        .Yaml => {
+            let text = ""
+            write_node(mut text, v, 0, false)
+            text
+        },
+    }
+    if !out.ends_with("\n") { out.push("\n") }
+    out
+}
+
+/// An object with no fields yet.
+pub fn object() -> std.json.ObjectBuilder {
+    std.json.ObjectBuilder { keys: std.buf.new<str>(), values: std.buf.new<std.json.Value>() }
+}
+
+/// A list of strings as a value.
+pub fn strings(items: [str]) -> std.json.Value {
+    let out = std.buf.new<std.json.Value>()
+    for s in items { out.push(.Str(s.clone())) }
+    .List(move out)
+}
+
+/// A string, or `null` when there is none.
+pub fn optional(s: Option<str>) -> std.json.Value {
+    match s {
+        .Some(text) => .Str(text.clone()),
+        .None => .Null,
+    }
+}
+
+/// `s` as one word for a shell, quoted when it has to be.
+pub fn shell_word(s: str) -> str {
+    let is_bare = !s.is_empty()
+    let b: [u8] = s
+    for x in b {
+        let ok = std.text.is_ascii_alnum(x) || x == '-' || x == '_' || x == '.' || x == '/' || x == ':'
+        if !ok { is_bare = false }
+    }
+    if is_bare { s.clone() } else { "'${s.replace("'", "'\\''")}'" }
+}
+
+priv fn indent(mut out: str, depth: u64) {
+    for _ in 0..depth { out.push("  ") }
+}
+
+/// Writes `v`. `inline` says the cursor already sits where the first key goes.
+priv fn write_node(mut out: str, v: std.json.Value, depth: u64, inline: bool) {
+    match v {
+        .Object { keys, values } => {
+            if keys.len() == 0 {
+                out.push("{}\n")
+                return
+            }
+            for i in 0..keys.len() {
+                if i > 0 || !inline { indent(mut out, depth) }
+                write_string(mut out, keys.get(i), depth)
+                out.push(":")
+                write_child(mut out, values.get(i), depth)
+            }
+        },
+        .List(items) => {
+            for i in 0..items.len() {
+                if i > 0 || !inline { indent(mut out, depth) }
+                out.push("- ")
+                if is_block(items.get(i)) {
+                    write_node(mut out, items.get(i), depth + 1, true)
+                } else {
+                    write_scalar(mut out, items.get(i), depth)
+                    out.push("\n")
+                }
+            }
+        },
+        _ => {
+            write_scalar(mut out, v, depth)
+            out.push("\n")
+        },
+    }
+}
+
+priv fn write_child(mut out: str, v: std.json.Value, depth: u64) {
+    if is_block(v) {
+        out.push("\n")
+        write_node(mut out, v, depth + 1, false)
+    } else {
+        out.push(" ")
+        write_scalar(mut out, v, depth)
+        out.push("\n")
+    }
+}
+
+priv fn is_block(v: std.json.Value) -> bool { (v.is_object() || v.is_array()) && v.len() > 0 }
+
+priv fn write_scalar(mut out: str, v: std.json.Value, depth: u64) {
+    match v {
+        .Str(text) => write_string(mut out, text, depth),
+        .List(_) => out.push("[]"),
+        .Object { .. } => out.push("{}"),
+        _ => out.push(v.encode()),
+    }
+}
+
+priv fn write_string(mut out: str, s: str, depth: u64) {
+    if is_plain(s) {
+        out.push(s)
+    } else if is_literal(s) {
+        write_literal(mut out, s, depth)
+    } else {
+        out.push(std.json.encode(s))
+    }
+}
+
+/// Whether YAML reads `s` back as the same string without quotes.
+pub fn is_plain(s: str) -> bool {
+    if s.is_empty() || !wikid.yaml_core.is_string(s) { return false }
+    let first = s.byte(0)
+    if !std.text.is_ascii_alnum(first) && first != '/' && first != '_' && first != '.' && first < 128 { return false }
+    if s.ends_with(" ") || s.ends_with(":") || s.contains(": ") || s.contains(" #") { return false }
+    if s.starts_with("...") { return false }
+    let b: [u8] = s
+    for x in b {
+        if x < 32 || x == 127 { return false }
+    }
+    is_printable(s)
+}
+
+/// Whether `s` holds none of the characters a YAML reader treats as a break or refuses.
+priv fn is_printable(s: str) -> bool {
+    for c in s.chars() {
+        if c == 0x85 || c == 0x2028 || c == 0x2029 || c == 0xfeff || (c >= 0x80 && c < 0xa0) { return false }
+    }
+    true
+}
+
+/// Whether `s` fits a literal block: several lines, none of them odd.
+priv fn is_literal(s: str) -> bool {
+    if !s.contains("\n") || !is_printable(s) { return false }
+    let has_text = false
+    let b: [u8] = s
+    for x in b {
+        if (x < 32 && x != '\n' && x != '\t') || x == 127 { return false }
+        if x > 32 { has_text = true }
+    }
+    has_text
+}
+
+priv fn write_literal(mut out: str, s: str, depth: u64) {
+    out.push("|")
+    if s.starts_with("\n") || s.starts_with(" ") || s.starts_with("\t") { out.push("2") }
+    let ends = s.ends_with("\n")
+    let end = if ends { s.len() - 1 } else { s.len() }
+    if !ends {
+        out.push("-")
+    } else if end > 0 && s.byte(end - 1) == '\n' {
+        out.push("+")
+    }
+    let at: u64 = 0
+    while at <= end {
+        let stop = std.bytes.find_byte(s, at, end, '\n')
+        out.push("\n")
+        if stop > at {
+            indent(mut out, depth + 1)
+            out.push(s[at..stop])
+        }
+        at = stop + 1
+    }
+}
+
+test "YAML quotes only what needs it" {
+    let o = object()
+    o.push("a", .Str("plain text"))
+    o.push("b", .Str("2026-01-02"))
+    o.push("c", .Str("true"))
+    o.push("d", .Str("one\n two\n"))
+    o.push("e", strings(["x: y"]))
+    o.push("f", strings([]))
+    let text = render(o.finish(), .Yaml)
+    assert text == "a: plain text\nb: 2026-01-02\nc: \"true\"\nd: |\n  one\n   two\ne:\n  - \"x: y\"\nf: []\n"
+}
+
+test "shell words survive quoting" {
+    assert shell_word("a/b.md") == "a/b.md" && shell_word("it's $$x") == "'it'\\''s $$x'"
+}

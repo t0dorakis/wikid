@@ -1,0 +1,186 @@
+/// The `wikid` command line.
+namespace wikid
+
+pub const VERSION: str = "0.1.0"
+
+/// Search and maintain a Markdown wiki that lives in your repository.
+@derive(cli.Command)
+@cli.Command(
+    name: "wikid",
+    after_help: "Exit codes: 0 success, 64 bad input or configuration, 73 target exists, 1 failed lint or other error.",
+)
+priv struct Args {
+    @cli.Command(value_name: "FILE", help: "Configuration to use (default: the nearest wikid.config.json)")
+    config: Option<str>
+    @cli.Command(help: "Output format", default: "yaml")
+    format: wikid.output.Format
+    @cli.Command(help: "Short for --format json")
+    json: bool
+    command: Command
+}
+
+@derive(cli.Command)
+priv enum Command {
+    /// Rank pages for a topic and show the lines that match.
+    Find {
+        @cli.Command(positional: true, help: "Words to look for")
+        query: str
+        @cli.Command(help: "Results per page, 1 to 50", default: "8")
+        limit: u64
+        @cli.Command(help: "Results to skip", default: "0")
+        offset: u64
+        @cli.Command(long: "type", value_name: "TYPE", help: "Only this page type")
+        kind: Option<str>
+        @cli.Command(help: "Only this status")
+        status: Option<str>
+    }
+    /// Read part of one file.
+    Read {
+        @cli.Command(positional: true, help: "Path as the other commands print it")
+        path: str
+        @cli.Command(help: "Characters to skip", default: "0")
+        offset: u64
+        @cli.Command(help: "Characters to read, 1 to 20000", default: "12000")
+        limit: u64
+    }
+    /// Show where to start: key documents, new pages and recent artifacts.
+    Orient
+    /// List pages by exact fields.
+    Catalog {
+        @cli.Command(long: "type", value_name: "TYPE", help: "Only this page type")
+        kind: Option<str>
+        @cli.Command(help: "Only this status")
+        status: Option<str>
+        @cli.Command(help: "Only pages that cite this slug")
+        source: Option<str>
+        @cli.Command(value_name: "[KIND:]SLUG", help: "Only pages related to this slug")
+        relation: Option<str>
+        @cli.Command(help: "Most pages to list; 0 lists all")
+        limit: Option<u64>
+    }
+    /// Check pages, links, the event log and the index.
+    Lint
+    /// Create a page from the template of its type.
+    New {
+        @cli.Command(long: "type", value_name: "TYPE", help: "Page type from the configuration")
+        kind: str
+        @cli.Command(help: "Title of the page")
+        title: str
+        @cli.Command(help: "File name without date and extension (default: from the title)")
+        slug: Option<str>
+        @cli.Command(help: "Status of the page", default: "draft")
+        status: str
+        @cli.Command(value_name: "YYYY-MM-DD", help: "Date of the page (default: today, UTC)")
+        date: Option<str>
+        @cli.Command(value_name: "SLUG", help: "Page this one is based on; repeat for more")
+        source: Vec<str>
+        @cli.Command(value_name: "KIND:SLUG", help: "Typed relation; repeat for more")
+        relation: Vec<str>
+        @cli.Command(help: "Show the page without writing it")
+        dry_run: bool
+    }
+    /// Write or list events.
+    Log { command: LogCommand }
+    /// Start a wiki in this repository.
+    Init {
+        @cli.Command(help: "Title of the index page (default: Knowledge Wiki)")
+        title: Option<str>
+        @cli.Command(help: "List the files without writing them")
+        dry_run: bool
+    }
+}
+
+@derive(cli.Command)
+priv enum LogCommand {
+    /// Record one event.
+    New {
+        @cli.Command(help: "Kind of event, such as research")
+        kind: str
+        @cli.Command(help: "What happened, in one line")
+        summary: str
+        @cli.Command(value_name: "PATH: NOTE", help: "Changed file; repeat for more")
+        file: Vec<str>
+        @cli.Command(help: "Related issue, such as owner/repo#98")
+        issue: Option<str>
+    }
+    /// List events, newest first.
+    List {
+        @cli.Command(help: "Most events to list", default: "20")
+        limit: u64
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        let (text, code) = answer(args)
+        std.sys.Stdio.write_out(text) catch { std.sys.IoError { .. } => return 1 }
+        code
+    }
+}
+
+/// The complete output and the exit code for one command line.
+priv fn answer(args: Vec<str>) -> (str, u8)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    let format: wikid.output.Format = .Yaml
+    try {
+        let a = cli.parse_versioned<Args>("wikid", VERSION, args) catch {
+            u => {
+                if !(u.kind is .Error { .. }) { return (cli.show(u), 0) }
+                format = wanted_format(args)
+                fail Failure.usage(u.message.clone())
+            },
+        }
+        format = if a.json { .Json } else { a.format }
+        (wikid.output.render(run(a)?, format), 0)
+    } catch {
+        Failure { code, message, exit } => {
+            let o = wikid.output.object()
+            o.push("code", .Str(code))
+            o.push("message", .Str(message))
+            o.push("retryable", .Bool(false))
+            (wikid.output.render(o.finish(), format), exit)
+        },
+    }
+}
+
+/// The format of a command line that doesn't parse.
+priv fn wanted_format(args: Vec<str>) -> wikid.output.Format {
+    for i in 0..args.len() {
+        let is_pair = args[i] == "--format" && i + 1 < args.len() && args[i + 1] == "json"
+        if args[i] == "--json" || args[i] == "--format=json" || is_pair { return .Json }
+    }
+    .Yaml
+}
+
+priv fn run(move a: Args) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { Failure } {
+    let Args { config, command, .. } = move a
+    if command is .Init { title, dry_run } { return wikid.scaffold.run(config, title, dry_run)? }
+    let c = wikid.contract.load(config)?
+    match move command {
+        .Find { query, limit, offset, kind, status } => {
+            wikid.find.run(c, wikid.find.Options { query, limit, offset, kind, status })?.to_value()
+        },
+        .Read { path, offset, limit } => wikid.read.run(c, path, offset, limit)?.to_value(),
+        .Orient => wikid.overview.orient(c),
+        .Catalog { kind, status, source, relation, limit } => {
+            wikid.overview.catalog(c, wikid.overview.Filters { kind, status, source, relation, limit })?
+        },
+        .Lint => {
+            let report = wikid.lint.run(c)
+            if report.errors() > 0 { fail Failure.lint(report.to_text()) }
+            report.to_value()
+        },
+        .New { kind, title, slug, status, date, source, relation, dry_run } => {
+            wikid.page.create(c, wikid.page.Options {
+                kind, title, slug, status, date, sources: source, relations: relation, dry_run,
+            })?
+        },
+        .Log { command: .New { kind, summary, file, issue } } => {
+            wikid.chronology.create(c, wikid.chronology.Event { kind, summary, files: file, issue })?
+        },
+        .Log { command: .List { limit } } => wikid.chronology.list(c, limit)?,
+        .Init { .. } => fail Failure.runtime("init runs without a configuration"),
+    }
+}

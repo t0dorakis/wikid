@@ -1,0 +1,510 @@
+/// The repository's `wikid.config.json`: page types, folders and structural files.
+namespace wikid.contract
+
+pub const CONFIG_NAME: str = "wikid.config.json"
+
+/// The typed relations a page can declare, in output order.
+pub const RELATION_KINDS: [str; 5] = ["supersedes", "contradicts", "supports", "extends", "related"]
+
+/// The body a new page starts with and the sections it must keep.
+pub struct Body { pub required_sections: Vec<str>, pub template: str }
+
+/// One kind of page and the folder that holds it.
+pub struct PageType {
+    pub name: str
+    pub folder: str
+    pub absolute: str
+    pub date_prefix: bool
+    pub must_remain_mutable: bool
+    pub scaffold_sources: bool
+    pub require_sources: bool
+    pub body: Option<Body>
+}
+
+/// The append-only event log.
+pub struct Chronology {
+    pub path: str
+    pub absolute: str
+    pub context: std.json.Value
+    pub kind: str
+}
+
+/// One section of `orient`.
+pub struct Section { pub id: str, pub page_type: str, pub limit: u64 }
+
+/// A path as configured and as resolved on disk.
+pub struct Place { pub path: str, pub absolute: str }
+
+/// A checked configuration with every path resolved.
+pub struct Contract {
+    pub root: str
+    /// How to call this tool with the same configuration again.
+    pub command: str
+    pub display_name: str
+    pub wiki: Place
+    pub schema: Place
+    pub index: Place
+    pub documents: Vec<Place>
+    pub page_types: Vec<PageType>
+    pub chronology: Option<Chronology>
+    pub threads: Place
+    pub visualizations: Place
+    pub sections: Vec<Section>
+    pub include_artifacts: bool
+}
+
+/// `absolute` relative to the repository root.
+pub fn Contract.relative(c: Contract, absolute: str) -> str { below(c.root, absolute) }
+
+/// `absolute` relative to the wiki root.
+pub fn Contract.wiki_relative(c: Contract, absolute: str) -> str { below(c.wiki.absolute, absolute) }
+
+/// The page type called `name`.
+pub fn Contract.page_type(c: Contract, name: str) -> Option<view PageType> {
+    for i in 0..c.page_types.len() {
+        if c.page_types[i].name == name { return c.page_types.get_view(i) }
+    }
+    .None
+}
+
+/// The page type whose folder directly holds the wiki-relative path `path`.
+pub fn Contract.type_for(c: Contract, path: str) -> Option<view PageType> {
+    let folder: view str = std.path.parent_view(path) ?? "."
+    for i in 0..c.page_types.len() {
+        if c.page_types[i].folder == folder { return c.page_types.get_view(i) }
+    }
+    .None
+}
+
+/// The documents that always count as knowledge: the configured files, then the schema.
+pub fn Contract.document_paths(c: Contract) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in c.documents { out.push(d.path.clone()) }
+    out.push(c.relative(c.schema.absolute))
+    out
+}
+
+/// Every configured folder below the wiki root, sorted.
+pub fn Contract.folders(c: Contract) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in c.page_types { out.push(t.folder.clone()) }
+    if c.chronology is .Some(log) { out.push(log.path.clone()) }
+    out.push(c.threads.path.clone())
+    out.push(c.visualizations.path.clone())
+    out.sort()
+    out
+}
+
+/// The exact text of the wiki's index page.
+pub fn Contract.render_index(c: Contract, heading: str) -> str {
+    let base: view str = std.path.parent_view(c.index.path) ?? "."
+    let out = "# $heading\n\n## Directories\n\n"
+    for folder in c.folders() {
+        let link = link_from(base, folder)
+        out.push("- [$folder/]($link/)\n")
+    }
+    let link = link_from(base, c.schema.path)
+    out.push("\n## Root files\n\n- [${c.schema.path}]($link)\n")
+    out
+}
+
+priv fn link_from(base: str, target: str) -> str {
+    if base == "." || base.is_empty() { target.clone() } else { std.path.relative(base, target) }
+}
+
+priv fn below(base: str, path: str) -> str {
+    if path.len() > base.len() + 1 && path.starts_with(base) && path.byte(base.len()) == '/' {
+        return path[base.len() + 1..].clone()
+    }
+    if path == base { return "" }
+    std.path.relative(base, path)
+}
+
+/// Whether `path` is `base` or lies below it.
+pub fn within(base: str, path: str) -> bool {
+    path == base || base == "/" || (path.len() > base.len() && path.starts_with(base) && path.byte(base.len()) == '/')
+}
+
+/// `path` with symbolic links followed, when it exists inside `root`.
+pub fn contained(root: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        if !std.sys.Fs.exists(path)? { return .None }
+        let real = std.sys.Fs.resolve(path)?
+        if within(root, real) { .Some(real) } else { .None }
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+}
+
+/// Finds, reads and checks the configuration. `config` overrides the search upward from here.
+pub fn load(config: Option<str>) -> Contract needs { std.sys.Fs } fails { wikid.Failure } {
+    let path = match config {
+        .Some(given) => {
+            if !wikid.files.exists(given) {
+                fail wikid.Failure.usage("cannot resolve the configuration: $given does not exist")
+            }
+            std.sys.Fs.resolve(given) catch { e => fail wikid.Failure.usage("cannot resolve $given: ${e.kind}") }
+        },
+        .None => {
+            let .Some(found) = discover()? else {
+                fail wikid.Failure.usage("no $CONFIG_NAME here or in a parent folder; run `wikid init` to start a wiki")
+            }
+            found
+        },
+    }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail wikid.Failure.usage("cannot read $path: $kind"),
+        std.Malformed { .. } => fail wikid.Failure.usage("cannot read $path: not UTF-8 text"),
+    }
+    let c = parse(text, path)?
+    if config is .Some(given) { c.command = "wikid --config ${wikid.output.shell_word(given)}" }
+    c
+}
+
+/// The nearest configuration in this folder or above it.
+pub fn discover() -> Option<str> needs { std.sys.Fs } fails { wikid.Failure } {
+    let dir = std.sys.Fs.resolve(".") catch { e => fail wikid.Failure.io(e) }
+    loop {
+        let candidate = std.path.join(dir, CONFIG_NAME)
+        if wikid.files.exists(candidate) {
+            let real = std.sys.Fs.resolve(candidate) catch { e => fail wikid.Failure.io(e) }
+            return .Some(real)
+        }
+        if dir == "/" { return .None }
+        dir = std.path.parent(dir) ?? "/"
+    }
+}
+
+/// Checks the configuration `text` as if it stood at `path`.
+pub fn parse(text: str, path: str) -> Contract needs { std.sys.Fs } fails { wikid.Failure } {
+    let value = std.json.Value.parse(text) catch {
+        _ => fail wikid.Failure.usage("cannot read $path: not valid JSON"),
+    }
+    let r = Reader { issues: [] }
+    let c = read_contract(mut r, value, std.path.parent(path) ?? "/")
+    if !r.issues.is_empty() {
+        fail wikid.Failure.usage("invalid $path: ${std.text.join(r.issues, "; ")}")
+    }
+    resolve_paths(mut c)?
+    check_overlaps(c)?
+    c
+}
+
+/// Collects every problem, so one run reports them all.
+priv struct Reader { issues: Vec<str> }
+
+priv fn Reader.add(mut r: Reader, at: str, what: str) { r.issues.push("$at: $what") }
+
+priv fn at_key(at: str, key: str) -> str { if at.is_empty() { key.clone() } else { "$at.$key" } }
+
+/// Checks that `v` is an object with no keys besides `allowed`.
+priv fn Reader.object(mut r: Reader, v: std.json.Value, at: str, allowed: [str]) -> bool {
+    let shown: str = if at.is_empty() { "config" } else { at.clone() }
+    match v {
+        .Object { keys, .. } => {
+            for i in 0..keys.len() {
+                let known = false
+                for a in allowed { if a == keys.get(i) { known = true } }
+                if !known { r.add(shown, "unknown field \"${keys.get(i)}\"") }
+            }
+            true
+        },
+        _ => {
+            r.add(shown, "must be an object")
+            false
+        },
+    }
+}
+
+priv fn Reader.text(mut r: Reader, v: std.json.Value, at: str, key: str) -> str {
+    if v.get_view(key) is .Some(found) {
+        if found.as_str() is .Some(s) {
+            if !s.is_empty() { return s.clone() }
+        }
+    }
+    r.add(at_key(at, key), "must be a non-empty string")
+    ""
+}
+
+priv fn Reader.flag(mut r: Reader, v: std.json.Value, at: str, key: str) -> bool {
+    if v.get_view(key) is .Some(found) {
+        if found.as_bool() is .Some(b) { return b }
+    }
+    r.add(at_key(at, key), "must be true or false")
+    false
+}
+
+priv fn Reader.path(mut r: Reader, v: std.json.Value, at: str, key: str) -> Place {
+    let path = r.text(v, at, key)
+    if !path.is_empty() { r.check_path(path, at_key(at, key)) }
+    Place { path, absolute: "" }
+}
+
+priv fn Reader.check_path(mut r: Reader, path: str, at: str) {
+    if !is_safe_path(path) { r.add(at, "must be a safe relative POSIX path") }
+}
+
+/// Whether `path` is relative and free of empty, `.` and `..` segments.
+pub fn is_safe_path(path: str) -> bool {
+    if path.is_empty() || path.contains("\\") || path.contains("\n") { return false }
+    for segment in std.text.split_views(path, "/") {
+        if segment.is_empty() || segment == "." || segment == ".." { return false }
+    }
+    true
+}
+
+/// Whether `s` is lowercase words joined by single hyphens.
+pub fn is_kebab(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() == 0 || !std.text.is_ascii_lower(b[0]) || b[b.len() - 1] == '-' { return false }
+    for i in 0..b.len() {
+        if b[i] == '-' {
+            if b[i - 1] == '-' { return false }
+        } else if !std.text.is_ascii_lower(b[i]) && !std.text.is_ascii_digit(b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn Reader.name(mut r: Reader, s: str, at: str) {
+    if !is_kebab(s) { r.add(at, "must be lowercase kebab-case") }
+}
+
+/// Calls `f` with every element of the list at `key`, or records that it isn't one.
+priv fn Reader.list(mut r: Reader, v: std.json.Value, at: str, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v.get_view(key) is .Some(found) {
+        if found.is_array() {
+            for i in 0..found.len() {
+                if found.at_view(i) is .Some(item) { out.push(item.to_owned()) }
+            }
+            return out
+        }
+    }
+    r.add(at_key(at, key), "must be a list")
+    out
+}
+
+priv fn Reader.child(mut r: Reader, v: std.json.Value, at: str, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(found) { return found.to_owned() }
+    r.add(at_key(at, key), "is required")
+    wikid.output.object().finish()
+}
+
+priv fn read_contract(mut r: Reader, v: std.json.Value, root: str) -> Contract {
+    let known: [str; 9] = [
+        "$$schema", "version", "repository", "wiki", "repositoryContracts", "pageTypes", "chronology", "artifacts", "orient",
+    ]
+    let _ = r.object(v, "", known)
+    let version: Option<u64> = if v.get_view("version") is .Some(found) { found.as_u64() } else { .None }
+    if version != .Some(1) { r.add("version", "must be 1") }
+
+    let repository = r.child(v, "", "repository")
+    let _ = r.object(repository, "repository", ["name", "displayName"])
+    let _ = r.text(repository, "repository", "name")
+    let display_name = r.text(repository, "repository", "displayName")
+
+    let wiki = r.child(v, "", "wiki")
+    let _ = r.object(wiki, "wiki", ["root", "schema", "index"])
+
+    let documents: Vec<Place> = []
+    for item in r.list(v, "", "repositoryContracts") {
+        let path = item.as_str() ?? ""
+        r.check_path(path, "repositoryContracts.${documents.len()}")
+        documents.push(Place { path, absolute: "" })
+    }
+
+    let types = r.child(v, "", "pageTypes")
+    let page_types = read_page_types(mut r, types)
+    let log = r.child(v, "", "chronology")
+    let chronology = read_chronology(mut r, log)
+    let artifacts = r.child(v, "", "artifacts")
+    let _ = r.object(artifacts, "artifacts", ["threads", "visualizations"])
+    let orient = r.child(v, "", "orient")
+    let _ = r.object(orient, "orient", ["sections", "includeArtifacts"])
+    let sections = read_sections(mut r, orient, page_types)
+
+    Contract {
+        root: root.clone(),
+        command: "wikid",
+        display_name,
+        wiki: r.path(wiki, "wiki", "root"),
+        schema: r.path(wiki, "wiki", "schema"),
+        index: r.path(wiki, "wiki", "index"),
+        documents,
+        page_types,
+        chronology,
+        threads: r.path(artifacts, "artifacts", "threads"),
+        visualizations: r.path(artifacts, "artifacts", "visualizations"),
+        sections,
+        include_artifacts: r.flag(orient, "orient", "includeArtifacts"),
+    }
+}
+
+priv fn read_page_types(mut r: Reader, v: std.json.Value) -> Vec<PageType> {
+    let out: Vec<PageType> = []
+    let .Object { keys, values } = v else {
+        r.add("pageTypes", "must be an object")
+        return out
+    }
+    if keys.len() == 0 { r.add("pageTypes", "must define at least one page type") }
+    for i in 0..keys.len() {
+        let name: str = keys.get(i).clone()
+        let at = "pageTypes.$name"
+        r.name(name, at)
+        if !r.object(values.get(i), at, ["folder", "datePrefix", "mustRemainMutable", "sourceList", "body"]) { continue }
+        let sources = r.child(values.get(i), at, "sourceList")
+        let sources_at = "$at.sourceList"
+        let _ = r.object(sources, sources_at, ["scaffold", "required"])
+        let scaffold_sources = r.flag(sources, sources_at, "scaffold")
+        let require_sources = r.flag(sources, sources_at, "required")
+        if require_sources && !scaffold_sources { r.add(sources_at, "required source lists must also be scaffolded") }
+        let mutable = if values.get(i).get_view("mustRemainMutable").is_some() {
+            r.flag(values.get(i), at, "mustRemainMutable")
+        } else {
+            false
+        }
+        let body: Option<Body> = if values.get(i).get_view("body") is .Some(found) {
+            .Some(read_body(mut r, found, "$at.body"))
+        } else {
+            .None
+        }
+        out.push(PageType {
+            name,
+            folder: r.path(values.get(i), at, "folder").path,
+            absolute: "",
+            date_prefix: r.flag(values.get(i), at, "datePrefix"),
+            must_remain_mutable: mutable,
+            scaffold_sources,
+            require_sources,
+            body,
+        })
+    }
+    out
+}
+
+priv fn read_body(mut r: Reader, v: std.json.Value, at: str) -> Body {
+    let _ = r.object(v, at, ["requiredSections", "template"])
+    let template = r.text(v, at, "template")
+    let sections: Vec<str> = []
+    let sections_at = "$at.requiredSections"
+    for item in r.list(v, at, "requiredSections") {
+        let section = item.as_str() ?? ""
+        if wikid.unicode.trim(section).is_empty() || section.contains("\n") || section.contains("\r") {
+            r.add(sections_at, "required sections must be non-empty single-line H2 names")
+        } else if !template.contains("## $section\n") {
+            r.add("$at.template", "template is missing required section ## $section")
+        }
+        if sections.contains(section) { r.add(sections_at, "required sections must be unique") }
+        sections.push(section)
+    }
+    if template.replace("{{title}}", "").contains("{{") {
+        r.add("$at.template", "only the {{title}} template variable is supported")
+    }
+    Body { required_sections: sections, template }
+}
+
+priv fn read_chronology(mut r: Reader, v: std.json.Value) -> Option<Chronology> {
+    if !r.object(v, "chronology", ["enabled", "path", "vocabulary"]) { return .None }
+    if !r.flag(v, "chronology", "enabled") { return .None }
+    let vocabulary = r.child(v, "chronology", "vocabulary")
+    let _ = r.object(vocabulary, "chronology.vocabulary", ["@context", "@type"])
+    .Some(Chronology {
+        path: r.path(v, "chronology", "path").path,
+        absolute: "",
+        context: r.child(vocabulary, "chronology.vocabulary", "@context"),
+        kind: r.text(vocabulary, "chronology.vocabulary", "@type"),
+    })
+}
+
+priv fn read_sections(mut r: Reader, orient: std.json.Value, page_types: Vec<PageType>) -> Vec<Section> {
+    let out: Vec<Section> = []
+    for item in r.list(orient, "orient", "sections") {
+        let at = "orient.sections.${out.len()}"
+        let _ = r.object(item, at, ["id", "pageType", "limit"])
+        let id = r.text(item, at, "id")
+        r.name(id, "$at.id")
+        for other in out {
+            if other.id == id { r.add("$at.id", "orientation section ids must be unique") }
+        }
+        let page_type = r.text(item, at, "pageType")
+        let known = false
+        for t in page_types { if t.name == page_type { known = true } }
+        if !known { r.add("$at.pageType", "unknown page type \"$page_type\"") }
+        let limit = if item.get_view("limit") is .Some(found) { found.as_u64() ?? 0 } else { 0 }
+        if limit < 1 || limit > 100 { r.add("$at.limit", "must be a whole number from 1 to 100") }
+        out.push(Section { id, page_type, limit })
+    }
+    out
+}
+
+/// Resolves `path` below `base` and refuses a link that leads outside it.
+priv fn settle(base: str, path: str, label: str) -> str needs { std.sys.Fs } fails { wikid.Failure } {
+    let real = std.sys.Fs.resolve(std.path.join(base, path)) catch {
+        e => fail wikid.Failure.usage("cannot resolve $label: ${e.kind}"),
+    }
+    if !within(base, real) { fail wikid.Failure.usage("$label resolves outside $base") }
+    real
+}
+
+priv fn resolve_paths(mut c: Contract) needs { std.sys.Fs } fails { wikid.Failure } {
+    c.wiki.absolute = settle(c.root, c.wiki.path, "wiki.root")?
+    let wiki = c.wiki.absolute.clone()
+    c.schema.absolute = settle(wiki, c.schema.path, "wiki.schema")?
+    c.index.absolute = settle(wiki, c.index.path, "wiki.index")?
+    c.threads.absolute = settle(wiki, c.threads.path, "artifacts.threads")?
+    c.visualizations.absolute = settle(wiki, c.visualizations.path, "artifacts.visualizations")?
+    for i in 0..c.documents.len() {
+        c.documents[i].absolute = settle(c.root, c.documents[i].path, "repositoryContracts.${c.documents[i].path}")?
+    }
+    for i in 0..c.page_types.len() {
+        c.page_types[i].absolute = settle(wiki, c.page_types[i].folder, "pageTypes.${c.page_types[i].name}.folder")?
+    }
+    if std.mem.take(mut c.chronology) is .Some(found) {
+        let absolute = settle(wiki, found.path, "chronology.path")?
+        c.chronology = .Some(Chronology { absolute, ..found })
+    }
+}
+
+priv fn check_overlaps(c: Contract) fails { wikid.Failure } {
+    let folders: Vec<Place> = []
+    for t in c.page_types { folders.push(Place { path: "pageTypes.${t.name}.folder", absolute: t.absolute.clone() }) }
+    if c.chronology is .Some(log) { folders.push(Place { path: "chronology.path", absolute: log.absolute.clone() }) }
+    folders.push(Place { path: "artifacts.threads", absolute: c.threads.absolute.clone() })
+    folders.push(Place { path: "artifacts.visualizations", absolute: c.visualizations.absolute.clone() })
+    check_disjoint(folders, "directory")?
+
+    let files: Vec<Place> = [
+        Place { path: "wiki.schema", absolute: c.schema.absolute.clone() },
+        Place { path: "wiki.index", absolute: c.index.absolute.clone() },
+    ]
+    for d in c.documents { files.push(Place { path: "repositoryContracts.${d.path}", absolute: d.absolute.clone() }) }
+    check_disjoint(files, "structural file")?
+    for f in files {
+        if within(f.absolute, c.wiki.absolute) {
+            fail wikid.Failure.usage("${f.path} must not equal or contain wiki.root")
+        }
+        for d in folders {
+            if overlap(f.absolute, d.absolute) { fail wikid.Failure.usage("${f.path} overlaps ${d.path}") }
+        }
+    }
+}
+
+priv fn overlap(a: str, b: str) -> bool { within(a, b) || within(b, a) }
+
+priv fn check_disjoint(places: Vec<Place>, kind: str) fails { wikid.Failure } {
+    for i in 0..places.len() {
+        for j in i + 1..places.len() {
+            if overlap(places[i].absolute, places[j].absolute) {
+                fail wikid.Failure.usage("$kind paths overlap: ${places[i].path} and ${places[j].path}")
+            }
+        }
+    }
+}
+
+test "safe paths and kebab names" {
+    assert is_safe_path("wiki/pages") && !is_safe_path("/wiki") && !is_safe_path("a/../b") && !is_safe_path("a//b")
+    assert is_kebab("business-context") && !is_kebab("Business") && !is_kebab("a--b") && !is_kebab("a-")
+    assert within("/a/b", "/a/b/c") && within("/a/b", "/a/b") && !within("/a/b", "/a/bc")
+}

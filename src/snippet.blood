@@ -1,0 +1,158 @@
+/// Picks the lines of a page that best show why it matched.
+namespace wikid.snippet
+
+/// Lines longer than this are cut around the match.
+const MAX_LINE: u64 = 240
+const HALF_LINE: u64 = 120
+
+/// A few lines of one file. Line numbers start at 1.
+pub struct Snippet { pub path: str, pub start_line: u64, pub end_line: u64, pub text: str }
+
+/// The lines of one source: byte ranges, and the query terms each line matches.
+priv struct Lines { ranges: Vec<(u64, u64)>, masks: Vec<u64> }
+
+@derive(Copy)
+priv struct Window { source: u64, start: u64, end: u64, mask: u64 }
+
+priv fn read_lines(q: wikid.search.Query, s: wikid.corpus.Source) -> Lines {
+    let out = Lines { ranges: [], masks: [] }
+    let text: [u8] = s.text
+    let skipped = std.bytes.count_byte(text[..s.from], '\n')
+    for _ in 0..skipped {
+        out.ranges.push((0, 0))
+        out.masks.push(0)
+    }
+    let at = s.from
+    while at <= text.len() {
+        let end = std.bytes.find_byte(text, at, text.len(), '\n')
+        out.ranges.push((at, end))
+        out.masks.push(mask_of(q, text[at..end]))
+        at = end + 1
+    }
+    out
+}
+
+priv fn mask_of(q: wikid.search.Query, line: [u8]) -> u64 {
+    let mask: u64 = 0
+    let w = wikid.words.Words.new(line)
+    while w.next(line) { mask |= q.matches(line[w.from..w.to]) }
+    mask
+}
+
+/// At most two snippets: the line with the most query words, then one that adds missing words.
+pub fn pick(q: wikid.search.Query, sources: Vec<wikid.corpus.Source>) -> Vec<Snippet> {
+    let read: Vec<Lines> = []
+    for s in sources { read.push(read_lines(q, s)) }
+
+    let best: u64 = 0
+    let at: (u64, u64) = (0, 0)
+    for s in 0..read.len() {
+        for i in 0..read[s].masks.len() {
+            let n = read[s].masks[i].popcount()
+            if n > best {
+                best = n
+                at = (s, i)
+            }
+        }
+    }
+    if best == 0 { return [] }
+    let first = window(read, at.0, at.1)
+    let out: Vec<Snippet> = [render(q, sources, read, first)]
+    let missing = all_terms(q) & ~first.mask
+    if missing == 0 { return out }
+
+    let gain: u64 = 0
+    let second = first
+    for s in 0..read.len() {
+        for i in 0..read[s].masks.len() {
+            if read[s].masks[i] == 0 { continue }
+            let .Some(w) = beside(read, s, i, first) else { continue }
+            let n = (w.mask & missing).popcount()
+            if n > gain || (n == gain && n > 0 && s == second.source && w.start < second.start) {
+                gain = n
+                second = w
+            }
+        }
+    }
+    if gain > 0 { out.push(render(q, sources, read, second)) }
+    out
+}
+
+priv fn all_terms(q: wikid.search.Query) -> u64 {
+    if q.terms.len() >= 64 { std.u64.MAX } else { (1 << q.terms.len()) - 1 }
+}
+
+priv fn covered(l: Lines, start: u64, end: u64) -> u64 {
+    let mask: u64 = 0
+    for i in start..end + 1 { mask |= l.masks[i] }
+    mask
+}
+
+/// The line `i` and its neighbours.
+priv fn window(read: Vec<Lines>, s: u64, i: u64) -> Window {
+    let start = if i > 0 { i - 1 } else { 0 }
+    let end = std.num.min(i + 1, read[s].masks.len() - 1)
+    Window { source: s, start, end, mask: covered(read[s], start, end) }
+}
+
+/// The window around line `i`, cut so that it doesn't repeat `first`.
+priv fn beside(read: Vec<Lines>, s: u64, i: u64, first: Window) -> Option<Window> {
+    let w = window(read, s, i)
+    if s != first.source || w.start > first.end || w.end < first.start { return .Some(w) }
+    if i > first.end {
+        w.start = first.end + 1
+    } else if i < first.start {
+        w.end = first.start - 1
+    } else {
+        return .None
+    }
+    w.mask = covered(read[s], w.start, w.end)
+    .Some(w)
+}
+
+priv fn render(q: wikid.search.Query, sources: Vec<wikid.corpus.Source>, read: Vec<Lines>, w: Window) -> Snippet {
+    let text = ""
+    for i in w.start..w.end + 1 {
+        if i > w.start { text.push("\n") }
+        let r = read[w.source].ranges[i]
+        push_line(mut text, q, sources[w.source].text[r.0..r.1])
+    }
+    Snippet { path: sources[w.source].path.clone(), start_line: w.start + 1, end_line: w.end + 1, text }
+}
+
+priv fn push_line(mut out: str, q: wikid.search.Query, line: str) {
+    let length = wikid.unicode.units(line)
+    if length <= MAX_LINE {
+        out.push(line)
+        return
+    }
+    let focus = first_match(q, line)
+    if focus < HALF_LINE {
+        out.push(line[..wikid.unicode.unit_offset(line, MAX_LINE - 1)])
+        out.push("…")
+    } else if focus > length - HALF_LINE {
+        out.push("…")
+        out.push(line[wikid.unicode.unit_offset(line, length - MAX_LINE + 1)..])
+    } else {
+        out.push("…")
+        out.push(line[wikid.unicode.unit_offset(line, focus - 119)..wikid.unicode.unit_offset(line, focus + 119)])
+        out.push("…")
+    }
+}
+
+/// Where the first query word starts in `line`, in UTF-16 units.
+priv fn first_match(q: wikid.search.Query, line: str) -> u64 {
+    let lower = std.text.lower(line)
+    let best = lower.len()
+    for t in q.terms { best = std.num.min(best, lower.find(t.text) ?? lower.len()) }
+    if best == lower.len() { 0 } else { wikid.unicode.units(lower[..best]) }
+}
+
+test "snippets show the best line, then what it misses" {
+    let q = wikid.search.Query.parse("alpha beta gamma")
+    let text = "---\nx: 1\n---\n# Alpha beta\nmore\n\n\nthe gamma line\nend"
+    let found = pick(q, [wikid.corpus.Source { path: "p.md", text, from: 13 }])
+    assert found.len() == 2
+    assert found[0].start_line == 3 && found[0].end_line == 5 && found[0].text == "\n# Alpha beta\nmore"
+    assert found[1].start_line == 7 && found[1].text == "\nthe gamma line\nend"
+}

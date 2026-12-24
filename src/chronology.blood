@@ -1,0 +1,110 @@
+/// `wikid log`: an append-only record with one JSONL file per event.
+namespace wikid.chronology
+
+const MAX_SLUG: u64 = 72
+
+/// What happened, for `log new`.
+pub struct Event { pub kind: str, pub summary: str, pub files: Vec<str>, pub issue: Option<str> }
+
+priv fn lane(c: wikid.contract.Contract) -> view wikid.contract.Chronology fails { wikid.Failure } {
+    if c.chronology is .Some(log) { return log }
+    fail wikid.Failure.usage("chronology is disabled in the configuration")
+}
+
+/// Writes one event and returns its path. Never replaces an earlier event.
+pub fn create(c: wikid.contract.Contract, e: Event) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Clock } fails { wikid.Failure } {
+    let log = lane(c)?
+    if !wikid.contract.is_kebab(e.kind) { fail wikid.Failure.usage("--kind must be lowercase kebab-case") }
+    let summary: str = wikid.unicode.trim(e.summary).to_owned()
+    if summary.is_empty() { fail wikid.Failure.usage("--summary must not be empty") }
+
+    let now = std.sys.Clock.wall()
+    let time = std.time.utc(now)
+    let stamp = std.time.format_civil(time, "%Y-%m-%d-%H%M%S")
+    let words = wikid.page.slugify(summary)
+    let short: str = words[..std.num.min(words.len(), MAX_SLUG)].clone()
+    let slug = std.text.trim_matches(short, "-")
+    let id = "$stamp-${e.kind}-$slug"
+    let path = "${log.absolute}/$id.jsonl"
+
+    let files = std.buf.new<std.json.Value>()
+    for change in e.files {
+        let split = std.bytes.find_byte(change, 0, change.len(), ':')
+        let note: view str = if split < change.len() { change[split + 1..] } else { "" }
+        let o = wikid.output.object()
+        o.push("path", .Str(wikid.unicode.trim(change[..split]).to_owned()))
+        o.push("summary", .Str(wikid.unicode.trim(note).to_owned()))
+        files.push(o.finish())
+    }
+    let o = wikid.output.object()
+    o.push("@context", log.context.clone())
+    o.push("@type", .Str(log.kind.clone()))
+    o.push("id", .Str(id))
+    o.push("timestamp", .Str(std.time.format_rfc3339(std.time.Timestamp { ns: now.ns - now.ns % 1_000_000 })))
+    o.push("kind", .Str(e.kind.clone()))
+    o.push("summary", .Str(summary))
+    if e.issue is .Some(issue) { o.push("issue", .Str(issue.clone())) }
+    o.push("files", .List(move files))
+    wikid.files.create(path, "${o.finish().encode()}\n", c.relative(path))?
+
+    let out = wikid.output.object()
+    out.push("path", .Str(c.relative(path)))
+    out.finish()
+}
+
+priv struct Listed { key: str, date: str, kind: str, summary: str, path: str }
+
+/// The events in one file.
+priv fn read_events(c: wikid.contract.Contract, file: str) -> Vec<Listed> needs { std.sys.Fs } {
+    let found: Vec<Listed> = []
+    if !file.ends_with(".jsonl") { return found }
+    let text = wikid.files.read(file) ?? ""
+    let path = c.relative(file)
+    let line_no: u64 = 0
+    for line in std.text.split_views(text, "\n") {
+        if line.is_empty() { continue }
+        line_no += 1
+        let event = std.json.Value.parse(line) catch { std.json.Bad { .. } => continue }
+        let timestamp = text_at(event, "timestamp")
+        let kind = text_at(event, "kind")
+        let summary = text_at(event, "summary")
+        if timestamp.is_empty() || kind.is_empty() || summary.is_empty() { continue }
+        // Within one file, an earlier line sorts as the newer one.
+        let key = "$timestamp-${1_000_000 - line_no} $path"
+        let date: str = timestamp[..wikid.unicode.unit_offset(timestamp, 10)].clone()
+        found.push(Listed { key, date, kind, summary, path: path.clone() })
+    }
+    found
+}
+
+/// The newest `limit` events.
+pub fn list(c: wikid.contract.Contract, limit: u64) -> std.json.Value
+    needs { std.sys.Fs, std.tasks.Tasks } fails { wikid.Failure } {
+    let log = lane(c)?
+    let names = wikid.files.names(log.absolute, log.absolute)
+    let parts = std.tasks.par_map_dynamic(names, 16) { name => read_events(c, "${log.absolute}/$name") }
+    let found: Vec<Listed> = []
+    for part in move parts { for one in move part { found.push(one) } }
+    found.sort_by { a, b => b.key.cmp(a.key) }
+    let count = std.num.min(limit, found.len())
+    let entries = std.buf.new<std.json.Value>()
+    for i in 0..count {
+        let o = wikid.output.object()
+        o.push("date", .Str(found[i].date.clone()))
+        o.push("kind", .Str(found[i].kind.clone()))
+        o.push("summary", .Str(found[i].summary.clone()))
+        o.push("path", .Str(found[i].path.clone()))
+        entries.push(o.finish())
+    }
+    let o = wikid.output.object()
+    o.push("count", std.json.Value.from_u64(count))
+    o.push("entries", .List(move entries))
+    o.finish()
+}
+
+/// The string at `key`, or an empty one.
+pub fn text_at(v: std.json.Value, key: str) -> str {
+    let .Some(found) = v.get_view(key) else { return "" }
+    (found.as_str() ?? "").clone()
+}

@@ -1,0 +1,166 @@
+/// Finds what a manifest says about a binary file next to it.
+namespace wikid.manifest
+
+/// The parts of `manifest` that name `binary`, with every other line blank.
+pub fn excerpt(binary: str, manifest: wikid.corpus.Item) -> Option<wikid.corpus.Source> {
+    if manifest.sources.is_empty() { return .None }
+    let folder = std.path.parent(manifest.path) ?? "."
+    let names: Vec<str> = [binary.clone(), std.path.relative(folder, binary)]
+    if manifest.collection is .Some(collection) { names.push(std.path.relative(collection, binary)) }
+
+    let lines: Vec<str> = []
+    let at: u64 = 0
+    for line in std.text.split_views(manifest.sources[0].text, "\n") {
+        lines.push(if at < manifest.sources[0].from { "" } else { line.to_owned() })
+        at += line.len() + 1
+    }
+    let keep: Vec<bool> = []
+    for _ in 0..lines.len() { keep.push(false) }
+    let found = false
+    for i in 0..lines.len() {
+        let hit = false
+        for name in names { if mentions(lines[i], name) { hit = true } }
+        if !hit { continue }
+        found = true
+        let range = list_entry(lines, i) ?? json_object(lines, i) ?? (i, i + 1)
+        for k in range.0..range.1 { keep[k] = true }
+    }
+    if !found { return .None }
+    let text = ""
+    for i in 0..lines.len() {
+        if i > 0 { text.push("\n") }
+        if keep[i] { text.push(lines[i]) }
+    }
+    .Some(wikid.corpus.Source { path: manifest.path.clone(), text, from: 0 })
+}
+
+/// Whether `line` holds `name` with no path character on either side.
+pub fn mentions(line: str, name: str) -> bool {
+    if name.is_empty() { return false }
+    let from: u64 = 0
+    loop {
+        let at = line.find_from(name, from) catch { NotFound { .. } => return false }
+        let end = at + name.len()
+        let open = at == 0 || !is_path_byte(line.byte(at - 1))
+        if open && (end == line.len() || !is_path_byte(line.byte(end))) { return true }
+        from = at + 1
+        while from < line.len() && !line.is_char_boundary(from) { from += 1 }
+    }
+}
+
+priv fn is_path_byte(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-' }
+
+priv fn margin(line: str) -> u64 { line.len() - std.text.trim_start_view(line).len() }
+
+priv fn is_list_line(line: str) -> bool {
+    let rest = std.text.trim_start_view(line)
+    rest.len() >= 2 && rest.byte(0) == '-' && std.text.is_ascii_space(rest.byte(1))
+}
+
+/// The YAML list entry around line `at`, as a half-open range.
+priv fn list_entry(lines: Vec<str>, at: u64) -> Option<(u64, u64)> {
+    let start = at
+    while !is_list_line(lines[start]) {
+        if start == 0 { return .None }
+        start -= 1
+    }
+    let end = start + 1
+    while end < lines.len() {
+        if is_list_line(lines[end]) && margin(lines[end]) <= margin(lines[start]) { break }
+        end += 1
+    }
+    .Some((start, end))
+}
+
+/// The JSON object around line `at`, as a half-open range.
+priv fn json_object(lines: Vec<str>, at: u64) -> Option<(u64, u64)> {
+    let start = at
+    while !lines[start].contains("{") {
+        if start == 0 { return .None }
+        start -= 1
+    }
+    let depth: i64 = 0
+    for i in start..lines.len() {
+        depth += std.bytes.count_byte(lines[i], '{').to_i64() - std.bytes.count_byte(lines[i], '}').to_i64()
+        if depth == 0 { return if i >= at { .Some((start, i + 1)) } else { .None } }
+    }
+    .None
+}
+
+/// The first `updated`, `date` or `created` date in `text`.
+pub fn date_in(text: str) -> Option<str> {
+    let lines = std.text.split_views(text, "\n")
+    for field in ["updated", "date", "created"] {
+        for line in lines {
+            if date_after(line, field) is .Some(d) { return .Some(d) }
+        }
+    }
+    .None
+}
+
+priv fn date_after(line: str, field: str) -> Option<str> {
+    let b: [u8] = line
+    let from: u64 = 0
+    while from + field.len() <= b.len() {
+        let at = from
+        from += 1
+        if !std.bytes.eq_ignore_ascii_case(b, at, at + field.len(), field) { continue }
+        if at > 0 {
+            let before = b[at - 1]
+            let open = std.text.is_ascii_space(before) || before == '{' || before == ',' || before == '"' || before == '\''
+            if !open { continue }
+        }
+        let i = skip_quote(b, at + field.len())
+        i = skip_spaces(b, i)
+        if i >= b.len() || (b[i] != ':' && b[i] != '=') { continue }
+        i = skip_quote(b, skip_spaces(b, i + 1))
+        if !is_date_at(b, i) { continue }
+        let end = i + 10
+        if end + 1 < b.len() && b[end] == 'T' && !ends_date(b[end + 1]) {
+            end += 1
+            while end < b.len() && !ends_date(b[end]) { end += 1 }
+        }
+        return .Some(line[i..end].clone())
+    }
+    .None
+}
+
+priv fn ends_date(b: u8) -> bool { std.text.is_ascii_space(b) || b == ',' || b == '}' || b == '"' || b == '\'' }
+
+priv fn skip_spaces(b: [u8], from: u64) -> u64 {
+    let i = from
+    while i < b.len() && std.text.is_ascii_space(b[i]) { i += 1 }
+    i
+}
+
+priv fn skip_quote(b: [u8], i: u64) -> u64 { if i < b.len() && (b[i] == '"' || b[i] == '\'') { i + 1 } else { i } }
+
+/// Whether `YYYY-MM-DD` digits start at `i`.
+pub fn is_date_at(b: [u8], i: u64) -> bool {
+    if i + 10 > b.len() { return false }
+    for k in 0..10 {
+        let ok = if k == 4 || k == 7 { b[i + k] == '-' } else { std.text.is_ascii_digit(b[i + k]) }
+        if !ok { return false }
+    }
+    true
+}
+
+test "mentions need whole paths" {
+    assert mentions("file: img/a.png", "img/a.png") && !mentions("file: img/a.png2", "img/a.png") && !mentions("xa.png", "a.png")
+}
+
+test "dates in manifests" {
+    assert date_in("- file: a\n  date: 2026-01-02\n") == .Some("2026-01-02")
+    assert date_in("{\"created\": \"2026-01-02T10:00Z\", \"updated\":\"2026-02-03\"}") == .Some("2026-02-03")
+    assert date_in("outdated: 2026-01-02").is_none()
+}
+
+test "a manifest entry keeps its line numbers" {
+    let source = wikid.corpus.Source { path: "t/x/manifest.yaml", text: "items:\n  - file: a.png\n    note: one\n  - file: b.png\n", from: 0 }
+    let item = wikid.corpus.Item {
+        path: "t/x/manifest.yaml", kind: "thread", title: "", status: .None, updated: .None, summary: "", headings: "",
+        body: .None, sources: [source], page: .None, collection: .Some("t/x"), wants_git_date: false,
+    }
+    let found = excerpt("t/x/a.png", item)
+    assert match found { .Some(s) => s.text == "\n  - file: a.png\n    note: one\n\n", .None => false }
+}

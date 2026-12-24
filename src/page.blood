@@ -1,0 +1,139 @@
+/// `wikid new`: a page that already passes `lint`.
+namespace wikid.page
+
+/// What the new page says about itself.
+pub struct Options {
+    pub kind: str
+    pub title: str
+    pub slug: Option<str>
+    pub status: str
+    pub date: Option<str>
+    pub sources: Vec<str>
+    /// Written as `kind:slug`.
+    pub relations: Vec<str>
+    pub dry_run: bool
+}
+
+/// Lowercase ASCII words joined by hyphens. German umlauts become two letters.
+pub fn slugify(s: str) -> str {
+    let out = ""
+    let b: [u8] = s
+    let at: u64 = 0
+    while at < b.len() {
+        let d = wikid.unicode.decode(b, at)
+        at += d.len
+        match d.c {
+            0xe4 | 0xc4 => out.push("ae"),
+            0xf6 | 0xd6 => out.push("oe"),
+            0xfc | 0xdc => out.push("ue"),
+            0xdf => out.push("ss"),
+            _ => {
+                let letter: Option<u8> = if d.c < 128 { .Some(d.c.to_u8()) } else { wikid.unicode.latin_base(d.c) }
+                if letter is .Some(x) {
+                    if x < 128 && std.text.is_ascii_alnum(x) {
+                        out.push_byte(std.text.ascii_lower(x))
+                        continue
+                    }
+                }
+                // A combining accent belongs to the letter before it.
+                if d.c >= 0x300 && d.c <= 0x36f { continue }
+                if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+            },
+        }
+    }
+    let slug = std.text.trim_matches(out, "-")
+    if slug.is_empty() { "entry" } else { slug }
+}
+
+/// Creates the page, or only shows it on a dry run.
+pub fn create(c: wikid.contract.Contract, o: Options) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Clock } fails { wikid.Failure } {
+    let .Some(t) = c.page_type(o.kind) else {
+        let names: Vec<str> = []
+        for one in c.page_types { names.push(one.name.clone()) }
+        names.sort()
+        fail wikid.Failure.usage("unknown page type \"${o.kind}\" (allowed: ${std.text.join(names, ", ")})")
+    }
+    let title: str = wikid.unicode.trim(o.title).to_owned()
+    if title.is_empty() || title.contains("\n") { fail wikid.Failure.usage("--title must be one line of text") }
+    let date = match o.date {
+        .Some(given) => {
+            let _ = std.time.parse_date(given) catch { std.Malformed { .. } => fail wikid.Failure.usage("--date must be a real YYYY-MM-DD date") }
+            given.clone()
+        },
+        .None => std.time.format_date(std.time.utc(std.sys.Clock.wall()).date),
+    }
+    let relations = parse_relations(o.relations)?
+    let tail = slugify(o.slug.clone() ?? title.clone())
+    if t.date_prefix && !tail.starts_with("$date-") { tail = "$date-$tail" }
+    let absolute = "${t.absolute}/$tail.md"
+    let path = c.relative(absolute)
+    let content = render(t, title, o.status, date, relations, o.sources)
+
+    if wikid.files.exists(absolute) { fail wikid.Failure.conflict("$path already exists") }
+    if !o.dry_run { wikid.files.create(absolute, content, path)? }
+    let out = wikid.output.object()
+    out.push("dryRun", .Bool(o.dry_run))
+    out.push("path", .Str(path))
+    out.push("slug", .Str("${t.folder}/$tail"))
+    out.push("written", .Bool(!o.dry_run))
+    if o.dry_run { out.push("content", .Str(content)) }
+    out.finish()
+}
+
+priv fn parse_relations(given: Vec<str>) -> Vec<Vec<str>> fails { wikid.Failure } {
+    let out: Vec<Vec<str>> = []
+    for _ in wikid.contract.RELATION_KINDS { out.push([]) }
+    for one in given {
+        let found = false
+        for i in 0..wikid.contract.RELATION_KINDS.len() {
+            let start = "${wikid.contract.RELATION_KINDS[i]}:"
+            if one.starts_with(start) && one.len() > start.len() {
+                out[i].push(one[start.len()..].clone())
+                found = true
+            }
+        }
+        if !found {
+            let kinds = std.text.join(wikid.contract.RELATION_KINDS.to_vec(), ", ")
+            fail wikid.Failure.usage("--relation must be kind:slug, where kind is one of $kinds; got \"$one\"")
+        }
+    }
+    out
+}
+
+priv fn push_list(mut out: str, items: Vec<str>, margin: str) {
+    if items.is_empty() {
+        out.push(" []\n")
+        return
+    }
+    out.push("\n")
+    for item in items { out.push("$margin- ${std.json.encode(item)}\n") }
+}
+
+priv fn render(
+    t: wikid.contract.PageType, title: str, status: str, date: str, relations: Vec<Vec<str>>, sources: Vec<str>,
+) -> str {
+    let shown = if wikid.output.is_plain(status) { status.clone() } else { std.json.encode(status) }
+    let out = "---\ntitle: ${std.json.encode(title)}\ntype: ${t.name}\ncreated: $date\nupdated: $date\n"
+    out.push("status: $shown\nimmutable: false\nrelations:\n")
+    for i in 0..relations.len() {
+        out.push("  ${wikid.contract.RELATION_KINDS[i]}:")
+        push_list(mut out, relations[i], "    ")
+    }
+    if t.scaffold_sources {
+        out.push("sources:")
+        push_list(mut out, sources, "  ")
+    }
+    out.push("---\n")
+    let template = match t.body {
+        .Some(body) => body.template.clone(),
+        .None => "# {{title}}\n\nTODO\n",
+    }
+    out.push(template.replace("{{title}}", title))
+    out
+}
+
+test "slugs are plain ASCII" {
+    assert slugify("Größe & Café – ÜBER 2!") == "groesse-cafe-ueber-2"
+    assert slugify("???") == "entry"
+}

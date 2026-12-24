@@ -1,0 +1,7 @@
+Package {
+    name: "wikid"
+    version: "0.1.0"
+    entry: "wikid.main"
+    toolchain: "0.0.22"
+    deps: [Dep { name: "yaml", source: .Blood }, Dep { name: "md", source: .Blood }]
+}

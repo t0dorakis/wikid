@@ -1,0 +1,432 @@
+/// Reads every page and artifact the configuration names, in parallel.
+namespace wikid.corpus
+
+/// Text that snippets quote from. Lines before `from` count, but never match.
+pub struct Source { pub path: str, pub text: str, pub from: u64 }
+
+/// Metadata that only governed pages have.
+pub struct Page {
+    pub slug: str
+    pub created: Option<str>
+    /// One list for each of `RELATION_KINDS`.
+    pub relations: Vec<Vec<str>>
+    pub sources: Vec<str>
+}
+
+/// One searchable thing: a page, a document or an artifact.
+pub struct Item {
+    pub path: str
+    pub kind: str
+    pub title: str
+    pub status: Option<str>
+    pub updated: Option<str>
+    pub summary: str
+    pub headings: str
+    /// The body, when it isn't simply the first source.
+    pub body: Option<str>
+    pub sources: Vec<Source>
+    pub page: Option<Page>
+    /// The thread folder that holds this artifact.
+    pub collection: Option<str>
+    /// Whether the date is missing here and Git may know it.
+    pub wants_git_date: bool
+}
+
+/// The text that counts as the body for ranking.
+pub fn Item.body_text(it: Item) -> view str {
+    if it.body is .Some(text) { return text }
+    if it.sources.is_empty() { return "" }
+    it.sources[0].text[it.sources[0].from..]
+}
+
+/// Which items to rank, and against what.
+pub struct Search { pub query: wikid.search.Query, pub kind: Option<str>, pub status: Option<str> }
+
+/// Whether the filters let `it` through.
+pub fn Search.admits(s: Search, it: Item) -> bool {
+    if s.kind is .Some(kind) { if it.kind != kind { return false } }
+    if s.status is .Some(status) { if it.status != .Some(status.clone()) { return false } }
+    true
+}
+
+/// Everything found, sorted by path. A search also fills `scans`, for the items its filters admit.
+pub struct Corpus { pub items: Vec<Item>, pub scans: Vec<wikid.search.Scan> }
+
+/// The distinct kinds, sorted.
+pub fn Corpus.kinds(c: Corpus) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    for it in c.items { let _ = seen.insert(it.kind.clone()) }
+    let out = seen.items_view().to_vec()
+    out.sort()
+    out
+}
+
+/// The distinct statuses, sorted.
+pub fn Corpus.statuses(c: Corpus) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    for it in c.items { if it.status is .Some(s) { let _ = seen.insert(s.clone()) } }
+    let out = seen.items_view().to_vec()
+    out.sort()
+    out
+}
+
+@derive(Copy)
+priv enum Role { Document, Governed, Thread, Visualization, Binary }
+
+priv struct Job { path: str, absolute: str, role: Role, kind: str, slug: str, collection: Option<str> }
+
+priv struct Loaded { item: Item, scan: Option<wikid.search.Scan> }
+
+/// Files per task. Small enough to balance, large enough to reuse the word set.
+const CHUNK: u64 = 4
+
+/// Reads the corpus, and scans it for `search` in the same pass.
+pub fn load(c: wikid.contract.Contract, search: Option<Search>) -> Corpus needs { std.sys.Fs, std.tasks.Tasks } {
+    let jobs = plan(c)
+    let chunks: Vec<(u64, u64)> = []
+    let at: u64 = 0
+    while at < jobs.len() {
+        chunks.push((at, std.num.min(at + CHUNK, jobs.len())))
+        at += CHUNK
+    }
+    let parts = std.tasks.par_map_dynamic(chunks, 1) { r => read_all(jobs.view_of()[r.0..r.1], search) }
+    let loaded: Vec<Loaded> = []
+    for part in move parts { for one in move part { loaded.push(one) } }
+    associate(mut loaded, search)
+    let items: Vec<Item> = []
+    let scans: Vec<wikid.search.Scan> = []
+    for one in move loaded {
+        let Loaded { item, scan } = move one
+        if scan is .Some(found) { scans.push(wikid.search.Scan { item: items.len(), ..found }) }
+        items.push(item)
+    }
+    Corpus { items, scans }
+}
+
+priv fn read_all(jobs: [Job], search: Option<Search>) -> Vec<Loaded> needs { std.sys.Fs } {
+    let out: Vec<Loaded> = []
+    let seen = wikid.words.WordSet.new()
+    for job in jobs {
+        let .Some(item) = read_item(job) else { continue }
+        let scan: Option<wikid.search.Scan> = if job.role is .Binary { .None } else { scan_item(item, search, mut seen) }
+        out.push(Loaded { item, scan })
+    }
+    out
+}
+
+priv fn scan_item(it: Item, search: Option<Search>, mut seen: wikid.words.WordSet) -> Option<wikid.search.Scan> {
+    let .Some(s) = search else { return .None }
+    if !s.admits(it) { return .None }
+    let scan = wikid.search.Scan.new(wikid.search.exact_rank(s.query, it.title, it.path))
+    scan.add_field(mut seen, s.query, 0, it.title)
+    scan.add_field(mut seen, s.query, 1, it.path)
+    scan.add_field(mut seen, s.query, 2, it.summary)
+    scan.add_field(mut seen, s.query, 3, it.headings)
+    scan.add_field(mut seen, s.query, 4, it.body_text())
+    .Some(scan)
+}
+
+/// One folder to list on its own.
+priv enum Listing {
+    /// The page type with this number.
+    Pages { index: u64 }
+    /// A folder of artifacts, with everything below it.
+    Tree { dir: str, role: Role }
+}
+
+/// Lists every file to read, sorted by path.
+priv fn plan(c: wikid.contract.Contract) -> Vec<Job> needs { std.sys.Fs, std.tasks.Tasks } {
+    let out: Vec<Job> = []
+    for path in move c.document_paths() {
+        let absolute = std.path.join(c.root, path)
+        if wikid.contract.contained(c.root, absolute).is_none() { continue }
+        out.push(Job { path, absolute, role: .Document, kind: "contract", slug: "", collection: .None })
+    }
+    let listings: Vec<Listing> = []
+    for i in 0..c.page_types.len() {
+        let folder: str = c.page_types[i].folder
+        if !folder.starts_with(".") && !folder.contains("/.") { listings.push(.Pages { index: i }) }
+    }
+    // Every thread is a listing of its own, so that they spread over the cores.
+    let threads = artifact_walk(c, c.threads.absolute)
+    let top = std.sys.Fs.list(c.threads.absolute) catch { std.sys.IoError { .. } => [] }
+    for e in top {
+        if e.name.starts_with(".") { continue }
+        let path = "${c.threads.absolute}/${e.name}"
+        if e.kind is .Dir { listings.push(.Tree { dir: path, role: .Thread }) } else { threads.add(e, path) }
+    }
+    push_artifacts(c, threads, .Thread, mut out)
+    listings.push(.Tree { dir: c.visualizations.absolute.clone(), role: .Visualization })
+    let parts = std.tasks.par_map_dynamic(listings, 1) { l => list(c, l) }
+    for part in move parts { for job in move part { out.push(job) } }
+    out.sort_by { a, b => a.path.cmp(b.path) }
+    out
+}
+
+priv fn artifact_walk(c: wikid.contract.Contract, dir: str) -> wikid.files.Walk {
+    wikid.files.Walk { root: c.root.clone(), skip_hidden: true, covered: [dir.clone()] }
+}
+
+priv fn list(c: wikid.contract.Contract, l: Listing) -> Vec<Job> needs { std.sys.Fs } {
+    let out: Vec<Job> = []
+    match l {
+        .Pages { index } => {
+            let t: view wikid.contract.PageType = c.page_types[index]
+            let wiki = c.relative(c.wiki.absolute)
+            let folder = "${c.wiki.absolute}/${t.folder}"
+            for name in wikid.files.names(c.root, folder) {
+                if !is_page_name(name) { continue }
+                out.push(Job {
+                    path: "$wiki/${t.folder}/$name",
+                    absolute: "$folder/$name",
+                    role: .Governed,
+                    kind: t.name.clone(),
+                    slug: "${t.folder}/${name[..name.len() - 3]}",
+                    collection: .None,
+                })
+            }
+        },
+        .Tree { dir, role } => {
+            let base = if role is .Thread { c.threads.absolute.clone() } else { dir.clone() }
+            let walk = artifact_walk(c, base)
+            walk.enter(dir)
+            push_artifacts(c, walk, role, mut out)
+        },
+    }
+    out
+}
+
+/// Adds the files of `walk` that count as artifacts.
+priv fn push_artifacts(c: wikid.contract.Contract, walk: wikid.files.Walk, role: Role, mut out: Vec<Job>) {
+    let threads = c.relative(c.threads.absolute)
+    for f in walk.files {
+        let name = std.path.file_name_view(f) ?? ""
+        if name.starts_with(".") || name == "_README.md" || name.ends_with(".conversation.md") { continue }
+        let ext = extension(name)
+        if role is .Visualization && !is_html(ext) { continue }
+        let path = c.relative(f)
+        let is_thread = role is .Thread
+        out.push(Job {
+            collection: if is_thread { collection_of(path, threads) } else { .None },
+            path,
+            absolute: f.clone(),
+            role: if is_thread && !is_textual(ext) { .Binary } else { role },
+            kind: if is_thread { "thread" } else { "visualization" },
+            slug: "",
+        })
+    }
+}
+
+/// `a`, or `b` when there is no `a`.
+pub fn either<T>(move a: Option<T>, move b: Option<T>) -> Option<T> { if a.is_some() { a } else { b } }
+
+/// Whether a file in a page folder is a page.
+pub fn is_page_name(name: str) -> bool {
+    !name.starts_with(".") && std.text.ascii_lower_str(name).ends_with(".md") && name != "_README.md"
+        && !name.ends_with(".conversation.md")
+}
+
+/// The extension of `name` in lowercase with its dot, or nothing.
+pub fn extension(name: str) -> str {
+    let dot = std.text.rfind(name, ".") catch { NotFound { .. } => return "" }
+    if dot == 0 { "" } else { std.text.lower(name[dot..]) }
+}
+
+priv fn is_html(ext: str) -> bool { ext == ".html" || ext == ".htm" }
+
+priv fn is_markdown(ext: str) -> bool { ext == ".md" || ext == ".markdown" }
+
+priv fn is_textual(ext: str) -> bool {
+    match ext {
+        ".md" | ".markdown" | ".txt" | ".json" | ".yaml" | ".yml" | ".csv" | ".xml" | ".svg" | ".html" | ".htm" => true,
+        _ => false,
+    }
+}
+
+priv fn collection_of(path: str, threads: str) -> Option<str> {
+    if !wikid.contract.within(threads, path) || path == threads { return .None }
+    let rest: view str = path[threads.len() + 1..]
+    let end = std.bytes.find_byte(rest, 0, rest.len(), '/')
+    if end == 0 { .None } else { .Some("$threads/${rest[..end]}") }
+}
+
+priv fn blank(job: Job) -> Item {
+    Item {
+        path: job.path.clone(), kind: job.kind.clone(), title: (std.path.file_name_view(job.path) ?? "").to_owned(),
+        status: .None, updated: .None, summary: "", headings: "", body: .None, sources: [], page: .None,
+        collection: job.collection.clone(), wants_git_date: false,
+    }
+}
+
+priv fn read_item(job: Job) -> Option<Item> needs { std.sys.Fs } {
+    let it = blank(job)
+    match job.role {
+        .Binary => {
+            it.kind = "binary-artifact"
+            it.wants_git_date = true
+            return .Some(it)
+        },
+        .Visualization => {
+            it.wants_git_date = true
+            return .Some(it)
+        },
+        _ => {},
+    }
+    let ext = extension(it.title)
+    if job.role is .Thread && is_html(ext) {
+        it.wants_git_date = true
+        return .Some(it)
+    }
+    let .Some(text) = wikid.files.read(job.absolute) else { return .None }
+    let is_page = job.role is .Governed
+    let has_metadata = is_page || (job.role is .Thread && is_markdown(ext))
+    let parts = if job.role is .Thread && !is_markdown(ext) {
+        wikid.frontmatter.split("")
+    } else {
+        wikid.frontmatter.split(text)
+    }
+    let body: view str = text[parts.body_from..]
+    let metadata = if has_metadata && parts.present {
+        wikid.frontmatter.parse(text[parts.yaml_from..parts.yaml_to])
+    } else {
+        wikid.frontmatter.parse("")
+    }
+    if is_page {
+        if metadata.text("type") != .Some(job.kind.clone()) { return .None }
+        it.title = metadata.text("title") ?? wikid.frontmatter.title(body, job.slug)
+        it.status = metadata.text("status")
+        it.updated = metadata.text("updated")
+        it.summary = wikid.frontmatter.summary(body)
+        it.headings = wikid.frontmatter.headings(body)
+        let relations: Vec<Vec<str>> = []
+        for kind in wikid.contract.RELATION_KINDS { relations.push(metadata.relation(kind)) }
+        it.page = .Some(Page {
+            slug: job.slug.clone(), created: metadata.text("created"), relations, sources: metadata.list("sources"),
+        })
+    } else if job.role is .Document {
+        let stem: str = it.title[..it.title.len() - ext.len()].clone()
+        it.title = wikid.frontmatter.title(body, stem)
+        it.headings = wikid.frontmatter.headings(body)
+    } else {
+        it.title = metadata.text("title") ?? wikid.frontmatter.title(body, it.title)
+        if is_markdown(ext) {
+            it.headings = wikid.frontmatter.headings(body)
+            it.updated = either(metadata.text("updated"), metadata.text("created"))
+        } else {
+            it.updated = data_date(text, ext)
+        }
+        it.wants_git_date = it.updated.is_none()
+    }
+    it.sources.push(Source { path: job.path.clone(), text, from: parts.body_from })
+    .Some(it)
+}
+
+/// The date that a JSON or YAML file states about itself.
+priv fn data_date(text: str, ext: str) -> Option<str> {
+    if ext == ".json" {
+        let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return .None }
+        for key in ["updated", "date", "created"] {
+            if v.get_view(key) is .Some(found) {
+                if found.as_str() is .Some(s) { if !s.is_empty() { return .Some(s) } }
+            }
+        }
+        return .None
+    }
+    if ext != ".yaml" && ext != ".yml" { return .None }
+    let m = wikid.frontmatter.parse(text)
+    either(m.text("updated"), either(m.text("date"), m.text("created")))
+}
+
+/// Gives each binary file the text that describes it: files of the same name, and manifests.
+priv fn associate(mut loaded: Vec<Loaded>, search: Option<Search>) {
+    let seen = wikid.words.WordSet.new()
+    for i in 0..loaded.len() {
+        if loaded[i].item.kind != "binary-artifact" { continue }
+        let sources: Vec<Source> = []
+        let date: Option<str> = .None
+        let manifest_date: Option<str> = .None
+        let path = loaded[i].item.path.clone()
+        let stem: str = strip_extension(path)
+        for j in 0..loaded.len() {
+            if loaded[j].item.kind != "thread" || loaded[j].item.collection != loaded[i].item.collection { continue }
+            let other = strip_extension(loaded[j].item.path)
+            if other == stem || other == path {
+                for s in loaded[j].item.sources { sources.push(s.clone()) }
+                if date.is_none() && !loaded[j].item.wants_git_date { date = loaded[j].item.updated.clone() }
+            }
+            let name = std.path.file_name_view(loaded[j].item.path) ?? ""
+            if !std.text.lower(name).contains("manifest") { continue }
+            if wikid.manifest.excerpt(path, loaded[j].item) is .Some(found) {
+                if manifest_date.is_none() { manifest_date = wikid.manifest.date_in(found.text) }
+                sources.push(found)
+            }
+        }
+        if !sources.is_empty() {
+            sources.sort_by { a, b => a.path.cmp(b.path) }
+            let body = ""
+            for s in sources {
+                push_lines(mut body, s.text, s.from)
+            }
+            loaded[i].item.body = .Some(body)
+            loaded[i].item.sources = sources
+            let stated = either(move date, move manifest_date)
+            if stated.is_some() {
+                loaded[i].item.updated = stated
+                loaded[i].item.wants_git_date = false
+            }
+        }
+        loaded[i].scan = scan_item(loaded[i].item, search, mut seen)
+    }
+}
+
+/// Appends the lines of `text` from `from` on that aren't empty.
+priv fn push_lines(mut out: str, text: str, from: u64) {
+    let at = from
+    while at < text.len() {
+        let end = std.bytes.find_byte(text, at, text.len(), '\n')
+        if end > at {
+            if !out.is_empty() { out.push("\n") }
+            out.push(text[at..end])
+        }
+        at = end + 1
+    }
+}
+
+priv fn strip_extension(path: str) -> str {
+    let name = std.path.file_name_view(path) ?? ""
+    path[..path.len() - extension(name).len()].clone()
+}
+
+/// Asks Git when each artifact last changed. No Git or no history means no dates.
+pub fn git_dates(c: wikid.contract.Contract) -> Map<str, str> needs { std.sys.Process } {
+    let out: Map<str, str> = Map.new()
+    let cmd = std.sys.command("git")
+    for a in ["-C", c.root.clone(), "-c", "core.quotepath=off", "log", "--format=WIKID-DATE:%cs", "--name-only", "--"] {
+        std.sys.arg(mut cmd, a)
+    }
+    std.sys.arg(mut cmd, c.relative(c.threads.absolute))
+    std.sys.arg(mut cmd, c.relative(c.visualizations.absolute))
+    let output = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } | std.sys.Nonzero { .. } => return out,
+    }
+    let date = ""
+    for line in std.text.split_views(output.stdout, "\n") {
+        if line.starts_with("WIKID-DATE:") {
+            date = line[11..].clone()
+        } else if !line.is_empty() && !date.is_empty() {
+            let _ = out.ensure_str(line, date.clone())
+        }
+    }
+    out
+}
+
+/// Fills in missing dates on the items in `which`. Runs Git only when one of them needs it.
+pub fn Corpus.fill_dates(mut corpus: Corpus, c: wikid.contract.Contract, which: [u64]) needs { std.sys.Process } {
+    let wanted = false
+    for i in which { if corpus.items[i].wants_git_date { wanted = true } }
+    if !wanted { return }
+    let dates = git_dates(c)
+    for i in which {
+        if corpus.items[i].wants_git_date { corpus.items[i].updated = dates.get_cloned_str(corpus.items[i].path) }
+    }
+}

@@ -1,0 +1,253 @@
+/// Ranks pages against a plain-text query with BM25+ over five weighted fields.
+///
+/// The scoring follows MiniSearch 7 (MIT, Luca Ongaro). It needs no index: one pass over each
+/// page counts its distinct words and keeps only the words that match the query.
+namespace wikid.search
+
+pub const FIELD_COUNT: u64 = 5
+const FIELD_BOOSTS: [f64; 5] = [8.0, 5.0, 3.0, 2.0, 1.0]
+
+const BM25_K: f64 = 1.2
+const BM25_B: f64 = 0.7
+const BM25_D: f64 = 0.5
+const PREFIX_WEIGHT: f64 = 0.375
+const DOCUMENT_BOOST: f64 = 1.12
+const EXACT_BOOST: f64 = 1.2
+const MAX_BOOST: f64 = 1.3
+
+/// Query words past this many only count toward the ranking of the first ones.
+const MAX_TERMS: u64 = 64
+
+/// One distinct query word, in lowercase.
+pub struct Term {
+    pub text: str
+    pub units: u64
+    /// Whether longer words that start with it match too.
+    pub prefix: bool
+}
+
+/// A parsed query.
+pub struct Query {
+    pub terms: Vec<Term>
+    /// Term numbers in query order. A word written in two cases counts twice.
+    priv order: Vec<u64>
+    /// The whole query, normalized for exact matches on a title or a path.
+    pub exact: str
+    /// One bit for each byte that can start a matching word.
+    priv first: [u64; 4]
+}
+
+/// `s` in lowercase with its white space collapsed, for exact comparison.
+pub fn normalize(s: str) -> str { std.text.lower(wikid.unicode.collapse(s)) }
+
+/// Parses `text` as a query.
+pub fn Query.parse(text: str) -> Query {
+    let seen: Set<str> = Set.new()
+    let words: Vec<str> = []
+    let w = wikid.words.Words.new(text)
+    while w.next(text) {
+        let word: str = text[w.from..w.to].clone()
+        if seen.insert(word.clone()) { words.push(word) }
+    }
+    let terms: Vec<Term> = []
+    let order: Vec<u64> = []
+    let first: [u64; 4] = [0, 0, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff]
+    for word in words {
+        let lower = std.text.lower(word)
+        let at = terms.len()
+        for i in 0..terms.len() { if terms[i].text == lower { at = i } }
+        if at == terms.len() {
+            if at == MAX_TERMS { continue }
+            for b in [lower.byte(0), std.text.ascii_upper(lower.byte(0))] {
+                first[(b >> 6).to_u64()] |= 1 << (b & 63).to_u64()
+            }
+            let units = wikid.unicode.units(lower)
+            terms.push(Term { text: lower, units, prefix: units >= 3 })
+        }
+        order.push(at)
+    }
+    Query { terms, order, exact: normalize(text), first }
+}
+
+/// The terms that `word` matches, one bit each.
+@inline
+pub fn Query.matches(q: Query, word: [u8]) -> u64 {
+    let b = word[0]
+    if q.first[(b >> 6).to_u64()] >> (b & 63).to_u64() & 1 == 0 { 0 } else { q.matches_slow(word) }
+}
+
+@inline(never)
+priv fn Query.matches_slow(q: Query, word: [u8]) -> u64 {
+    let mask: u64 = 0
+    let is_ascii = std.bytes.find_non_ascii(word, 0, word.len()) == word.len()
+    if is_ascii {
+        for i in 0..q.terms.len() {
+            let term: [u8] = q.terms[i].text
+            if word.len() < term.len() || (word.len() > term.len() && !q.terms[i].prefix) { continue }
+            if starts_with_folded(word, term) { mask |= 1 << i }
+        }
+        return mask
+    }
+    let lower = lowercase(word)
+    for i in 0..q.terms.len() {
+        let hit = if q.terms[i].prefix { lower.starts_with(q.terms[i].text) } else { lower == q.terms[i].text }
+        if hit { mask |= 1 << i }
+    }
+    mask
+}
+
+priv fn starts_with_folded(word: [u8], term: [u8]) -> bool {
+    for i in 0..term.len() {
+        if std.text.ascii_lower(word[i]) != term[i] { return false }
+    }
+    true
+}
+
+priv fn lowercase(word: [u8]) -> str { std.text.lower(std.text.from_utf8_lossy(word)) }
+
+/// How often one matching word occurs in one field. Spellings that differ in case add up.
+pub struct Hit { pub word: str, pub mask: u64, pub field: u64, pub count: u64 }
+
+/// What ranking needs to know about one page.
+pub struct Scan {
+    /// The number of the page in its corpus.
+    pub item: u64
+    /// The page's [[exact_rank]].
+    pub exact: u64
+    /// How many distinct words each field has.
+    pub lengths: [u64; 5]
+    pub hits: Vec<Hit>
+}
+
+/// A scan without any fields yet.
+pub fn Scan.new(exact: u64) -> Scan { Scan { item: 0, exact, lengths: [0; 5], hits: [] } }
+
+/// Counts the distinct words of one field and records the ones that match.
+pub fn Scan.add_field(mut scan: Scan, mut seen: wikid.words.WordSet, q: Query, field: u64, text: [u8]) {
+    seen.clear()
+    let w = wikid.words.Words.new(text)
+    while w.next(text) {
+        if seen.insert(wikid.words.hash(text, w.from, w.to)) {
+            let word = text[w.from..w.to]
+            let mask = q.matches(word)
+            if mask != 0 { scan.record(word, mask, field) }
+        }
+    }
+    scan.lengths[field] = seen.count
+}
+
+priv fn Scan.record(mut scan: Scan, word: [u8], mask: u64, field: u64) {
+    let lower = lowercase(word)
+    for i in 0..scan.hits.len() {
+        if scan.hits[i].field == field && scan.hits[i].word == lower {
+            scan.hits[i].count += 1
+            return
+        }
+    }
+    scan.hits.push(Hit { word: lower, mask, field, count: 1 })
+}
+
+/// How well a title or a path matches the whole query: 2 is equal, 1 contains it, 0 neither.
+pub fn exact_rank(q: Query, title: str, path: str) -> u64 {
+    let t = normalize(title)
+    let p = normalize(path)
+    let name: view str = std.path.file_name_view(p) ?? ""
+    if t == q.exact || p == q.exact || name == q.exact { return 2 }
+    if t.contains(q.exact) || p.contains(q.exact) { 1 } else { 0 }
+}
+
+/// The boost for a page, given its [[exact_rank]] and whether the repository names it a document.
+pub fn boost(rank: u64, is_document: bool) -> f64 {
+    let b = if is_document { DOCUMENT_BOOST } else { 1.0 }
+    if rank > 0 { b = b * EXACT_BOOST }
+    if b > MAX_BOOST { MAX_BOOST } else { b }
+}
+
+@derive(Copy)
+priv struct Posting { page: u64, field: u64, count: u64 }
+
+priv struct Word { text: str, mask: u64, units: u64, postings: Vec<Posting> }
+
+/// The score of every page in `scans`; zero means no match. `boosts` runs parallel to it.
+pub fn score(q: Query, scans: [Scan], boosts: [f64]) -> Vec<f64> {
+    let words = collect_words(scans)
+    let averages = average_lengths(scans)
+    let total = scans.len().to_f64()
+    let sums = Vec.filled<f64>(scans.len(), 0.0)
+    let matched = Vec.filled<u64>(scans.len(), 0)
+    for t in q.order {
+        let partial = Vec.filled<f64>(scans.len(), 0.0)
+        for w in words {
+            if w.mask >> t & 1 == 0 { continue }
+            let weight = if w.units == q.terms[t].units {
+                1.0
+            } else {
+                let length = w.units.to_f64()
+                PREFIX_WEIGHT * length / (length + 0.3 * (length - q.terms[t].units.to_f64()))
+            }
+            for field in 0..FIELD_COUNT {
+                let holding: u64 = 0
+                for p in w.postings { if p.field == field { holding += 1 } }
+                if holding == 0 { continue }
+                let n = holding.to_f64()
+                let rarity = std.f64.ln(1.0 + (total - n + 0.5) / (n + 0.5))
+                for p in w.postings {
+                    if p.field != field { continue }
+                    let count = p.count.to_f64()
+                    let length = scans[p.page].lengths[field].to_f64()
+                    let norm = count + BM25_K * (1.0 - BM25_B + BM25_B * length / averages[field])
+                    let raw = rarity * (BM25_D + count * (BM25_K + 1.0) / norm)
+                    partial[p.page] += weight * FIELD_BOOSTS[field] * boosts[p.page] * raw
+                    matched[p.page] |= 1 << t
+                }
+            }
+        }
+        for i in 0..sums.len() { sums[i] += partial[i] }
+    }
+    for i in 0..sums.len() { sums[i] = sums[i] * matched[i].popcount().to_f64() }
+    sums
+}
+
+priv fn collect_words(scans: [Scan]) -> Vec<Word> {
+    let at: Map<str, u64> = Map.new()
+    let words: Vec<Word> = []
+    for page in 0..scans.len() {
+        for h in scans[page].hits {
+            let i = at.ensure_str(h.word, words.len())
+            if i == words.len() {
+                words.push(Word { text: h.word.clone(), mask: h.mask, units: wikid.unicode.units(h.word), postings: [] })
+            }
+            words[i].postings.push(Posting { page, field: h.field, count: h.count })
+        }
+    }
+    words.sort_by { a, b => a.units.cmp(b.units).then(a.text.cmp(b.text)) }
+    words
+}
+
+/// Running averages, added up in page order the way MiniSearch does.
+priv fn average_lengths(scans: [Scan]) -> [f64; 5] {
+    let out: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    for i in 0..scans.len() {
+        let before = i.to_f64()
+        for f in 0..FIELD_COUNT { out[f] = (out[f] * before + scans[i].lengths[f].to_f64()) / (before + 1.0) }
+    }
+    out
+}
+
+test "terms match by prefix from three letters" {
+    let q = Query.parse("Auth of")
+    assert q.matches(b"authentication") == 1 && q.matches(b"AUTH") == 1 && q.matches(b"offer") == 0 && q.matches(b"Of") == 2
+    assert Query.parse("Größe").matches("GRÖßEN") == 1
+}
+
+test "a title match outranks a body match" {
+    let q = Query.parse("cache")
+    let seen = wikid.words.WordSet.new()
+    let a = Scan.new(0)
+    a.add_field(mut seen, q, 0, "Cache rules")
+    let b = Scan.new(0)
+    b.add_field(mut seen, q, 0, "Other")
+    b.add_field(mut seen, q, 4, "the cache and caches")
+    let scores = score(q, [a, b], [1.0, 1.0])
+    assert scores[0] > scores[1] && scores[1] > 0.0
+}

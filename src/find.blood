@@ -1,0 +1,143 @@
+/// `wikid find`: ranked pages with the lines that matched.
+namespace wikid.find
+
+pub const DEFAULT_LIMIT: u64 = 8
+pub const MAX_LIMIT: u64 = 50
+
+/// What to look for and which part of the ranking to show.
+pub struct Options {
+    pub query: str
+    pub limit: u64 = DEFAULT_LIMIT
+    pub offset: u64 = 0
+    pub kind: Option<str> = .None
+    pub status: Option<str> = .None
+}
+
+pub struct Result {
+    pub path: str
+    pub kind: str
+    pub title: str
+    pub status: Option<str>
+    pub updated: Option<str>
+    pub snippets: Vec<wikid.snippet.Snippet>
+}
+
+pub struct Found {
+    pub query: str
+    pub total: u64
+    pub offset: u64
+    pub limit: u64
+    /// The command that shows the next results, if there are more.
+    pub follow_up: Option<str>
+    pub results: Vec<Result>
+}
+
+/// The offset of the next page of results, if there is one.
+pub fn Found.next(f: Found) -> Option<u64> {
+    if f.offset + f.limit < f.total { .Some(f.offset + f.limit) } else { .None }
+}
+
+/// Runs one search over the files as they are now.
+pub fn run(c: wikid.contract.Contract, o: Options) -> Found
+    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { wikid.Failure } {
+    let query: str = wikid.unicode.trim(o.query).to_owned()
+    if query.is_empty() { fail wikid.Failure.usage("Query must not be empty") }
+    if o.limit < 1 || o.limit > MAX_LIMIT { fail wikid.Failure.usage("Limit must be an integer from 1 to $MAX_LIMIT") }
+    let search = wikid.corpus.Search {
+        query: wikid.search.Query.parse(query), kind: o.kind.clone(), status: o.status.clone(),
+    }
+    let corpus = wikid.corpus.load(c, .Some(search.clone()))
+    if o.kind is .Some(kind) { check_known("type", kind, corpus.kinds())? }
+    if o.status is .Some(status) { check_known("status", status, corpus.statuses())? }
+
+    let order = rank(c, corpus, search.query)
+    let from = std.num.min(o.offset, order.len())
+    let to = std.num.min(from + o.limit, order.len())
+    let shown = order.view_of()[from..to]
+    corpus.fill_dates(c, shown)
+    let results: Vec<Result> = []
+    for i in shown {
+        results.push(Result {
+            path: corpus.items[i].path.clone(),
+            kind: corpus.items[i].kind.clone(),
+            title: corpus.items[i].title.clone(),
+            status: corpus.items[i].status.clone(),
+            updated: corpus.items[i].updated.clone(),
+            snippets: wikid.snippet.pick(search.query, corpus.items[i].sources),
+        })
+    }
+    let found = Found { query, total: order.len(), offset: o.offset, limit: o.limit, follow_up: .None, results }
+    if found.next() is .Some(next) {
+        let more = "${c.command} find ${wikid.output.shell_word(found.query)} --limit ${o.limit} --offset $next"
+        if o.kind is .Some(kind) { more.push(" --type ${wikid.output.shell_word(kind)}") }
+        if o.status is .Some(status) { more.push(" --status ${wikid.output.shell_word(status)}") }
+        found.follow_up = .Some(more)
+    }
+    found
+}
+
+/// Refuses a filter that no page can match.
+pub fn check_known(name: str, value: str, known: Vec<str>) fails { wikid.Failure } {
+    if known.contains(value) { return }
+    let list = if known.is_empty() { "(none observed)" } else { std.text.join(known, ", ") }
+    fail wikid.Failure.usage("Unknown $name \"$value\". Valid values: $list")
+}
+
+/// The numbers of the matching items, best first.
+priv fn rank(c: wikid.contract.Contract, corpus: wikid.corpus.Corpus, q: wikid.search.Query) -> Vec<u64> {
+    let documents = c.document_paths()
+    let boosts: Vec<f64> = []
+    for scan in corpus.scans {
+        boosts.push(wikid.search.boost(scan.exact, documents.contains(corpus.items[scan.item].path)))
+    }
+    let scores = wikid.search.score(q, corpus.scans, boosts)
+    let order: Vec<u64> = []
+    for i in 0..scores.len() { if scores[i] > 0.0 { order.push(i) } }
+    // Items are sorted by path, so a lower number is also the earlier path.
+    order.sort_by { a, b =>
+        let (first, second) = (corpus.scans[a].exact == 2, corpus.scans[b].exact == 2)
+        if first != second {
+            if first { Ordering.Less } else { Ordering.Greater }
+        } else if scores[a] != scores[b] {
+            if scores[a] > scores[b] { Ordering.Less } else { Ordering.Greater }
+        } else {
+            a.cmp(b)
+        }
+    }
+    let out: Vec<u64> = []
+    for i in order { out.push(corpus.scans[i].item) }
+    out
+}
+
+/// The result as a value to print.
+pub fn Found.to_value(f: Found) -> std.json.Value {
+    let results = std.buf.new<std.json.Value>()
+    for r in f.results {
+        let snippets = std.buf.new<std.json.Value>()
+        for s in r.snippets {
+            let o = wikid.output.object()
+            o.push("path", .Str(s.path.clone()))
+            o.push("startLine", std.json.Value.from_u64(s.start_line))
+            o.push("endLine", std.json.Value.from_u64(s.end_line))
+            o.push("text", .Str(s.text.clone()))
+            snippets.push(o.finish())
+        }
+        let o = wikid.output.object()
+        o.push("path", .Str(r.path.clone()))
+        o.push("type", .Str(r.kind.clone()))
+        o.push("title", .Str(r.title.clone()))
+        o.push("status", wikid.output.optional(r.status))
+        o.push("updated", wikid.output.optional(r.updated))
+        o.push("snippets", .List(move snippets))
+        results.push(o.finish())
+    }
+    let o = wikid.output.object()
+    o.push("query", .Str(f.query.clone()))
+    o.push("totalMatches", std.json.Value.from_u64(f.total))
+    o.push("offset", std.json.Value.from_u64(f.offset))
+    o.push("limit", std.json.Value.from_u64(f.limit))
+    o.push("nextOffset", if f.next() is .Some(n) { std.json.Value.from_u64(n) } else { .Null })
+    o.push("results", .List(move results))
+    o.push("followUp", wikid.output.optional(f.follow_up))
+    o.finish()
+}
