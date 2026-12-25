@@ -48,14 +48,14 @@ Name the thing that a later change would touch. Never write "This page describes
 
 ### Experiments and runbooks
 
-- Start an experiment before the change: the problem, the change and what you expect, a decision rule with a number, and in `ends` the day on which somebody has to decide.
-- When it ends, put the result first: the verdict, the numbers and what we do now. `Valid for` names the conditions, such as versions, data and load, and says when a new attempt makes sense. Set the status and correct the sentence. A failed experiment is as useful as a good one.
-- `lint` reports an experiment that is still open after `ends`. Write down the result, also when it is `inconclusive`, or choose a new date for a good reason.
+- Start an experiment before the change: the problem, the change and what you expect, and a decision rule with a number.
+- Put the latest result first: the verdict, the numbers and what we do now. `Valid for` names the conditions, such as versions, data and load, and says when a new attempt makes sense. Set the status and correct the sentence. A failed experiment is as useful as a good one.
+- An experiment can stay `running` for years, for example a speed that you track. Each run adds one row to a table in `Measurement`: the date, the version or variant, the audience or conditions, the number and a link to the data. Then correct `Result` and the sentence. Raw data stays in the tool that measured it.
 - A runbook covers one failure. Split a page that mixes several. `Symptom` quotes what somebody sees. `Confirm` has a check that proves this failure and names the page to use when it is another one.
 - `Diagnosis` only reads. Every step that changes something belongs in `Fix`, with its risk and the way back. `Verify` proves the repair.
 
 1. Search first. Update the page that exists instead of writing a second one.
-2. For a new page, run `wikid new --type <type> --title "<title>" --set description="<sentence>"`. An experiment also needs `--set ends=<YYYY-MM-DD>`. Repeat `--source <folder/name>` for each page it builds on, and use `--set <field>=<value>` for other fields. `--dry-run` shows the page without writing it.
+2. For a new page, run `wikid new --type <type> --title "<title>" --set description="<sentence>"`. Repeat `--source <folder/name>` for each page it builds on, and use `--set <field>=<value>` for other fields. `--dry-run` shows the page without writing it.
 3. Replace every `TODO`. Never invent a fact, a number or a date. Ask when you don't know it.
 4. Use the page types, statuses and names that exist. Before you add a new one to the configuration, check that no other one means the same. When you find two that do, merge them in all pages and in the configuration.
 5. When the meaning of a page changes, set `updated` to today and check `status`.

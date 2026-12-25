@@ -73,8 +73,7 @@ The commands below start with `npx @t0dorakis/wikid`. Replace that when the repo
           "required": true,
           "values": ["proposed", "running", "validated", "invalidated", "inconclusive", "superseded"],
           "default": "proposed"
-        },
-        "ends": { "type": "date", "required": true, "dueWhile": ["proposed", "running"] }
+        }
       },
       "requiredSections": ["Result", "Valid for", "Problem", "Change", "Decision rule", "Measurement"]
     },
@@ -114,7 +113,7 @@ The commands below start with `npx @t0dorakis/wikid`. Replace that when the repo
 }
 ```
 
-`description` is the one sentence that `find` shows for a page, and `npx @t0dorakis/wikid guide` explains how to write it. `ends` is the day on which an experiment needs a result.
+`description` is the one sentence that `find` shows for a page, and `npx @t0dorakis/wikid guide` explains how to write it.
 
 `sources` lists the pages that a page builds on, and `related` links pages without a stronger reason. Both are optional in a page, and you can remove them.
 
@@ -234,7 +233,6 @@ Every page needs a header between two `---` lines. Take the values from the page
 | `title` | The first heading, without a number |
 | `type` | The page type of the folder |
 | `description` | You write it. See below |
-| `ends` | Only for an open experiment: a day on which somebody can decide. Leave the field optional while old experiments don't have one |
 | `created` | The date in the page, or `git log --follow --format=%cs -- <file> \| tail -1` |
 | `updated` | The last change of the meaning, or the same as `created` |
 | `status` | The status in the page, translated with your table |

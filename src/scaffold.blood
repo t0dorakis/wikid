@@ -46,8 +46,7 @@ pub const STARTER_CONFIG: str = """
           "required": true,
           "values": ["proposed", "running", "validated", "invalidated", "inconclusive", "superseded"],
           "default": "proposed"
-        },
-        "ends": { "type": "date", "required": true, "dueWhile": ["proposed", "running"] }
+        }
       },
       "requiredSections": ["Result", "Valid for", "Problem", "Change", "Decision rule", "Measurement"]
     },

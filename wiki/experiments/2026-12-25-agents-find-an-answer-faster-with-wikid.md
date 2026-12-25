@@ -5,7 +5,6 @@ description: "Agents gave slightly fewer wrong answers with WikiD but were not f
 created: 2026-12-25
 updated: 2026-12-25
 status: running
-ends: 2027-01-31
 relations:
   supersedes: []
   related:

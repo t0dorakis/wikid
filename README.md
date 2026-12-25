@@ -47,7 +47,7 @@ You can add specs, plans, research or any other type. The guide has [examples to
 
 **A search is a list of lessons.** Every page carries one sentence with its lesson, and `find` shows up to 30 of them. An agent reads the list, picks the one or two pages that matter, and skips the rest. `lint` checks that the sentence exists. The answers are YAML or JSON.
 
-**Old knowledge doesn't mislead.** Every page has a status. When a new decision replaces an old one, `lint` demands that the old page says `superseded`. An experiment has an end date, and `lint` reports it when nobody wrote down the result.
+**Old knowledge doesn't mislead.** Every page has a status. When a new decision replaces an old one, `lint` demands that the old page says `superseded`. An experiment shows its latest result first, also when it runs for years.
 
 **This repository uses it too.** [`wiki/`](wiki) holds the decisions, experiments and runbooks of WikiD, and every commit lints them.
 
