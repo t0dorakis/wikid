@@ -34,8 +34,8 @@ jobs:
           # Reads the title now, so that a new run accepts a corrected one.
           tools/check-subject.sh "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PULL" --jq .title)"
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PULL/files" --jq '.[] | .filename, (.previous_filename // empty)')
-          # Text, benchmarks and hooks don't change a program or a package.
-          grep -qvE '^(AGENTS|CLAUDE|SECURITY)\.md$|^README\.md$|^bench/|^\.githooks/|^\.github/dependabot\.yml$' <<< "$files" || code=false
+          # Text, pictures, benchmarks and hooks don't change a program or a package.
+          grep -qvE '^(AGENTS|CLAUDE|SECURITY)\.md$|^README\.md$|^assets/|^bench/|^\.githooks/|^\.github/dependabot\.yml$' <<< "$files" || code=false
           grep -qE '^\.github/|^tools/check-workflows\.sh$' <<< "$files" || workflows=false
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "workflows=$workflows" >> "$GITHUB_OUTPUT"
