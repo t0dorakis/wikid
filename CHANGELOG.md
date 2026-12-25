@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1](https://github.com/t0dorakis/wikid/compare/v0.1.0...v0.1.1) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* let the configuration decide everything and guide agents ([#6](https://github.com/t0dorakis/wikid/issues/6))
+
+### Features
+
+* let the configuration decide everything and guide agents ([#6](https://github.com/t0dorakis/wikid/issues/6)) ([6ad4cb6](https://github.com/t0dorakis/wikid/commit/6ad4cb678dbdd00da625e833aec5548a2dc57cf1))
+* let the guide ask for a line about past work ([#12](https://github.com/t0dorakis/wikid/issues/12)) ([aa8d5b0](https://github.com/t0dorakis/wikid/commit/aa8d5b0dc9a815e46d76f46de9c04419b95eb5ad))
+* let the program guide the agents ([#8](https://github.com/t0dorakis/wikid/issues/8)) ([abf982f](https://github.com/t0dorakis/wikid/commit/abf982f39a0ebe8c422aab4d3d8de2435ee23435))
+* show one sentence per page ([#11](https://github.com/t0dorakis/wikid/issues/11)) ([9bb23fb](https://github.com/t0dorakis/wikid/commit/9bb23fb931502262fa865807436b4d2345ba346a))
+
 ## 0.1.0 (2026-12-25)
 
 
