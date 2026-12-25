@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 280" width="860" height="280" role="img" aria-label="First search over 1,200 pages: WikiD 29 ms, ripgrep, no ranking 33 ms, hyalo 823 ms, okq 1,349 ms, plasma-ai/wiki 2,972 ms, qmd 3,150 ms">
+<style>text{font:14px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;fill:#f0f6fc}.m{fill:#9198a1;font-size:12px}.b{font-weight:600}</style>
+<text class="b" x="0" y="18" style="font-size:16px">First search over 1,200 pages</text>
+<text class="m" x="0" y="38">Median time in milliseconds, with building an index for the tools that need one. Shorter is better.</text>
+<path d="M170.0 60V246" stroke="#3d444d"/><text class="m" x="170.0" y="264" text-anchor="middle">0</text>
+<path d="M347.8 60V246" stroke="#3d444d"/><text class="m" x="347.8" y="264" text-anchor="middle">1,000</text>
+<path d="M525.6 60V246" stroke="#3d444d"/><text class="m" x="525.6" y="264" text-anchor="middle">2,000</text>
+<path d="M703.3 60V246" stroke="#3d444d"/><text class="m" x="703.3" y="264" text-anchor="middle">3,000</text>
+<text class="b" x="158" y="84" text-anchor="end">WikiD</text>
+<path d="M170 70h2.6a2.6 2.6 0 0 1 2.6 2.6v12.8a2.6 2.6 0 0 1 -2.6 2.6h-2.6z" fill="#2ea36b"/>
+<text class="b" x="183.2" y="84">29 ms</text>
+<text x="158" y="114" text-anchor="end">ripgrep, no ranking</text>
+<path d="M170 100h2.9a2.9 2.9 0 0 1 2.9 2.9v12.1a2.9 2.9 0 0 1 -2.9 2.9h-2.9z" fill="#6e7681"/>
+<text x="183.9" y="114">33 ms</text>
+<text x="158" y="144" text-anchor="end">hyalo</text>
+<path d="M170 130h142.3a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-142.3z" fill="#6e7681"/>
+<text x="324.3" y="144">823 ms</text>
+<text x="158" y="174" text-anchor="end">okq</text>
+<path d="M170 160h235.8a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-235.8z" fill="#6e7681"/>
+<text x="417.8" y="174">1,349 ms</text>
+<text x="158" y="204" text-anchor="end">plasma-ai/wiki</text>
+<path d="M170 190h524.4a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-524.4z" fill="#6e7681"/>
+<text x="706.4" y="204">2,972 ms</text>
+<text x="158" y="234" text-anchor="end">qmd</text>
+<path d="M170 220h556.0a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-556.0z" fill="#6e7681"/>
+<text x="738.0" y="234">3,150 ms</text>
+</svg>

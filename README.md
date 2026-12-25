@@ -1,24 +1,44 @@
-# WikiD
+<div align="center">
 
-WikiD searches and maintains a Markdown wiki that lives in your repository. Say it like "wicked".
+<img src="https://raw.githubusercontent.com/t0dorakis/wikid/main/assets/witch.webp" width="480" alt="A green witch in a black pointed hat holds an open spellbook. The word WikiD is written across its pages in blood.">
+
+<h1>WikiD</h1>
+
+**Wickedly fast search and checks for the Markdown wiki in your repository.**
+
+Say it like "wicked". Written in [Blood](https://github.com/anomalyco/blood).
+
+[![npm](https://img.shields.io/npm/v/@t0dorakis/wikid?style=flat-square&color=0f7b4d&labelColor=0c1410)](https://www.npmjs.com/package/@t0dorakis/wikid) [![ci](https://img.shields.io/github/actions/workflow/status/t0dorakis/wikid/release.yml?branch=main&style=flat-square&label=build&color=0f7b4d&labelColor=0c1410)](https://github.com/t0dorakis/wikid/actions) [![platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-0f7b4d?style=flat-square)](#install) [![license](https://img.shields.io/badge/license-MIT-b3202a?style=flat-square&labelColor=0c1410)](LICENSE)
+
+[Install](#install) · [Start](#start) · [Commands](#commands) · [Speed](#speed) · [Configuration](#configuration) · [Develop](#develop)
+
+</div>
+
+```sh
+npm install --save-dev @t0dorakis/wikid
+npx wikid init
+```
 
 People and coding agents use the same commands. Every answer is YAML or JSON. Every search result names the file and the lines to read next.
+
+<div align="center">
+<img src="https://raw.githubusercontent.com/t0dorakis/wikid/main/assets/demo.svg" width="780" alt="wikid find prints the best page, its type and status, and the lines that match">
+</div>
+
+## Why WikiD
 
 - **Fast.** One search over 1,200 pages takes about 25 ms. WikiD reads the files fresh every time, so there is no index to build and no stale result.
 - **Ranked.** WikiD weighs titles, paths, summaries, headings and body text with BM25+.
 - **Checked.** `wikid lint` finds broken links, missing fields, wrong folders and forgotten pages.
 - **One file.** The program is about 2 MB. It needs no runtime, no database and no model.
+- **Proved.** The tests check each rule for every case of a finite space, and a script plants mistakes to test the tests.
 
-WikiD is young, and it is written in [Blood](https://github.com/anomalyco/blood), a language that is also young. Expect changes before version 1.0.
+> [!NOTE]
+> WikiD is young, and so is Blood. Expect changes before version 1.0.
 
 ## Install
 
-```sh
-npm install --save-dev @t0dorakis/wikid
-npx wikid --help
-```
-
-npm fetches only the program for your system, about 1.2 MB. pnpm and Bun work too. The npm command starts through Node, which adds 10 to 100 ms to each call. A program that you build yourself starts directly.
+`npm install --save-dev @t0dorakis/wikid` fetches only the program for your system, about 1.2 MB. pnpm and Bun work too. The npm command starts through Node, which adds 10 to 100 ms to each call. A program that you build yourself starts directly.
 
 To build it, you need Blood 0.0.22:
 
@@ -40,7 +60,7 @@ Then move `wikid` to a folder on your `PATH`.
 
 ## Start
 
-Run this in your repository:
+Run this in your repository. Put `npx` in front if you installed WikiD with npm:
 
 ```sh
 wikid init
@@ -115,7 +135,12 @@ WikiD refuses unknown fields and paths that lead out of the repository.
 
 ## Speed
 
-This table shows the median time of a whole command on 1,200 made-up pages (16 MB), on an Apple M4 with 10 cores, in December 2026.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/t0dorakis/wikid/main/assets/speed-dark.svg">
+  <img src="https://raw.githubusercontent.com/t0dorakis/wikid/main/assets/speed-light.svg" width="780" alt="First search over 1,200 pages: WikiD 29 ms, ripgrep 33 ms, hyalo 823 ms, okq 1,349 ms, plasma-ai/wiki 2,972 ms, qmd 3,150 ms">
+</picture>
+
+The gap is smaller once the other tools have built their index. The table shows the median time of a whole command on 1,200 made-up pages (16 MB), on an Apple M4 with 10 cores, in December 2026.
 
 | Tool | First search | Repeated search | After one edit |
 |---|---:|---:|---:|
@@ -131,12 +156,17 @@ This table shows the median time of a whole command on 1,200 made-up pages (16 M
 
 The tools don't do the same work. hyalo, okq and qmd stem words, and WikiD doesn't. okq ranks sections instead of pages. qmd can also search by meaning, which this table leaves out. ripgrep only lists matching lines. The table compares speed and says nothing about which results are better.
 
-Repeat the test with your own copies of the tools:
+<details>
+<summary>Repeat the test yourself</summary>
+
+Use your own copies of the tools:
 
 ```sh
 node bench/corpus.mjs /tmp/bench-wiki
 WIKID=$PWD/wikid RG=$(which rg) node bench/compare.mjs /tmp/bench-wiki
 ```
+
+</details>
 
 ## Develop
 
@@ -162,6 +192,7 @@ The tests are bounded proofs. Each one checks a rule for every case of a finite 
 - WikiD follows WikiC, a TypeScript tool by the same author. On the author's own wiki, both return the same search results.
 - The ranking formula and its defaults follow [MiniSearch](https://github.com/lucaong/minisearch) by Luca Ongaro (MIT).
 - [Blood](https://github.com/anomalyco/blood) by Kit Langton and its `yaml` and `md` packages do the parsing.
+- GPT-6.3 Astra drew the witch.
 
 ## License
 
