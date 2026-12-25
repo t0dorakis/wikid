@@ -139,7 +139,8 @@ priv fn collect(t: wikid.contract.PageType, o: Options) -> Map<str, Vec<str>> fa
 }
 
 priv fn choices(f: wikid.contract.Field) -> str {
-    if f.values.is_empty() { "" } else { " (allowed: ${std.text.join(f.values, ", ")})" }
+    if !f.values.is_empty() { return " (allowed: ${std.text.join(f.values, ", ")})" }
+    if f.max_length is .Some(most) { " (at most $most characters)" } else { "" }
 }
 
 priv fn push_list(mut out: str, items: Vec<str>, margin: str) {

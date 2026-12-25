@@ -7,6 +7,7 @@
   "fields": {
     "title": { "type": "string", "required": true },
     "type": { "type": "string", "required": true },
+    "description": { "type": "string", "required": true, "maxLength": 200 },
     "created": { "type": "date", "required": true },
     "updated": { "type": "date", "required": true },
     "sources": { "type": "pages" }
@@ -35,9 +36,10 @@
           "required": true,
           "values": ["proposed", "running", "validated", "invalidated", "inconclusive", "superseded"],
           "default": "proposed"
-        }
+        },
+        "ends": { "type": "date", "required": true, "dueWhile": ["proposed", "running"] }
       },
-      "requiredSections": ["Problem", "Evidence", "Intervention", "Hypothesis", "Expected outcome", "Measurement", "Learnings"]
+      "requiredSections": ["Result", "Valid for", "Problem", "Change", "Decision rule", "Measurement"]
     },
     "runbook": {
       "folder": "runbooks",
@@ -49,10 +51,11 @@
           "default": "draft"
         }
       },
-      "requiredSections": ["Symptom", "Diagnosis", "Fix", "Evidence"]
+      "requiredSections": ["Symptom", "Confirm", "Diagnosis", "Fix", "Verify"]
     }
   },
   "log": { "enabled": false, "folder": "log" },
+  "find": { "sentence": "description", "limit": 30 },
   "orient": {
     "sections": [
       { "id": "decisions", "pageType": "decision", "limit": 5 },
@@ -68,6 +71,7 @@
     "brokenWikilinks": "warn",
     "ambiguousWikilinks": "error",
     "supersededPages": "error",
+    "overduePages": "warn",
     "unconnectedPages": "off"
   }
 }

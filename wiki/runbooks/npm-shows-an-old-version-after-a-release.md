@@ -1,6 +1,7 @@
 ---
 title: "npm shows an old version after a release"
 type: runbook
+description: "npm still shows the old version after a release: the packages wait for approval, or npm does not trust the workflow. Never publish by hand."
 created: 2026-12-25
 updated: 2026-12-25
 status: active
@@ -14,6 +15,10 @@ relations:
 ## Symptom
 
 A release exists on GitHub, but `npm view @t0dorakis/wikid version` prints an older version.
+
+## Confirm
+
+`gh release view --repo t0dorakis/wikid` names a newer version than `npm view @t0dorakis/wikid version`. When both name the same version and an installation is still old, the cause is the lock file of that project and not this failure.
 
 ## Diagnosis
 
@@ -35,7 +40,7 @@ gh run list --repo t0dorakis/wikid --workflow release.yml --limit 1
 
 Never publish by hand.
 
-## Evidence
+## Verify
 
 All five packages show the new version, and a fresh install runs it:
 

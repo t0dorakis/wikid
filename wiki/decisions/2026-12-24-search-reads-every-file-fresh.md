@@ -1,6 +1,7 @@
 ---
 title: "Search reads every file fresh"
 type: decision
+description: "Search keeps no index and no cache, because agents change a page and search again at once, and an old index would give old answers."
 created: 2026-12-24
 updated: 2026-12-24
 status: accepted

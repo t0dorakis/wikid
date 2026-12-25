@@ -145,7 +145,7 @@ test "help and version need no configuration" {
 test "every command passes its arguments on" {
     provide { std.sys.MemFs, std.sys.Fs.InRepo, std.sys.Clock.Fixed, std.sys.Process.Test, std.tasks.PoolTasks } {
         repo.put("wikid.config.json", repo.fresh_config())?
-        let steps: [(str, u8, str); 13] = [
+        let steps: [(str, u8, str); 15] = [
             ("init --title Map --dry-run", 0, "\"dryRun\":true"),
             ("init --title Map", 0, "\"written\":true"),
             ("read wiki/index.md --offset 2 --limit 3", 0, "\"offset\":2,\"endOffset\":5,\"nextOffset\":5,\"content\":\"Map\""),
@@ -155,6 +155,8 @@ test "every command passes its arguments on" {
             ("new --type guide --title Needle --slug a", 0, "wiki/guides/a.md"),
             ("find needle --limit 1 --offset 1 --type concept --status open", 0, "\"totalMatches\":1,\"offset\":1,\"limit\":1"),
             ("find needle --limit 1", 0, "\"followUp\":\"wikid find needle --limit 1 --offset 1\""),
+            ("find needle", 0, "\"limit\":30,\"nextOffset\":null"),
+            ("find needle --limit 1 --excerpts", 0, "\"snippets\":[{"),
             ("catalog --type concept --status open --source guides/a --relation related:guides/a --limit 3", 0, "\"count\":1"),
             ("orient", 0, "\"find\":\"wikid find"),
             ("log new --kind k --summary s --file a:b --issue o/r#1", 0, "1970-01-01-000000-k-s.jsonl"),

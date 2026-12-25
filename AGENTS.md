@@ -3,7 +3,7 @@
 WikiD is a command line tool in Blood. Read `README.md` for what it does.
 
 - Run `blood guide` for the language and `blood guide std` for the standard library.
-- `wiki/` is the memory of this repository: decisions, experiments and runbooks. Keep lasting knowledge there and not in a private memory. Run `blood run . -- find "<topic>"` before a design choice, a fix or an experiment, and read the lines it names. Afterwards, record what you decided, measured or repaired in the same change. `blood run . -- guide` explains how.
+- `wiki/` is the memory of this repository: decisions, experiments and runbooks. Keep lasting knowledge there and not in a private memory. Run `blood run . -- find "<topic>"` before a design choice, a fix or an experiment, and read the pages whose sentence matters. Afterwards, record what you decided, measured or repaired in the same change. `blood run . -- guide` explains how.
 - Run `git config core.hooksPath .githooks` once in a new clone. The hooks run the checks at every commit and the tests at every push. Fix what they report and never skip them.
 - Run `tools/check.sh` and `blood test` after every change. The first one also lints `wiki/`. Keep both clean. Blood has no formatter yet, so follow the style of the code around.
 - `src/main.blood` holds the command line. Every command returns one JSON value, and `src/output.blood` prints it.

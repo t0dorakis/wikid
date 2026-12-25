@@ -1,9 +1,11 @@
 ---
 title: "Agents find an answer faster with WikiD than without"
 type: experiment
+description: "Agents gave slightly fewer wrong answers with WikiD but were not faster, because they searched again with other tools after the first result."
 created: 2026-12-25
 updated: 2026-12-25
 status: running
+ends: 2027-01-31
 relations:
   supersedes: []
   related:
@@ -13,11 +15,22 @@ relations:
 
 This page is the log of a hill climb. It stays `running` until the decision rule holds or two attempts in a row bring nothing. Every attempt gets a row, also when it failed.
 
+## Result
+
+- One sentence in the agent instructions is a strong opponent. Compare with that, and not only with a repository without any hint.
+- A search for `mintToken` missed every page that writes the name only in backticks. The rule came from the default of MiniSearch, which splits at punctuation and not at symbols. Our tests compared WikiD with that rule, so they proved the mistake right. A search that a real agent typed showed it.
+- Check every reference answer against the code. Plans grow old, and agents that read the code were marked wrong for the newer fact.
+- Astra sometimes repeats a piece of a command without end. Stop such a run, repeat it and count it separately. Otherwise it looks like a wrong answer.
+- WikiD reads `.md` files only. The runbooks of `ministryofjustice/modernisation-platform` are `.html.md.erb` templates, so that repository dropped out of the test. Many documentation sites use such endings.
+- Astra copied 28 status words for plans instead of merging them. The setup guide now has a step for that.
+
+## Valid for
+
+Questions that name their topic, asked in public repositories with hundreds of documents, and answered by Astra 6.3.
+
 ## Problem
 
 WikiD should help agents to find earlier decisions. In the first comparison it didn't make them faster than plain text search in the original folders.
-
-## Evidence
 
 The repository `desplega-ai/agent-swarm` has 626 Markdown documents. Astra 6.3 moved them into a wiki by itself. Then it answered 26 questions twice in each version. Claude Sonnet compared the answers with a reference and didn't know the version.
 
@@ -38,7 +51,7 @@ What the agents did in the 52 answers with WikiD:
 
 The agents typed 35 different searches. The page that proves the answer came first in 10 of them, in the first three in 25, and in the first eight in 30. The mean reciprocal rank (MRR) is 0.510.
 
-## Intervention
+## Change
 
 One change at a time, in this order:
 
@@ -47,11 +60,9 @@ One change at a time, in this order:
 3. Show enough of the page in the result that the agent needs no second search.
 4. Merge status words during the migration, so that filters help.
 
-## Hypothesis
+**What we expected:** Agents lose the time after the search. They open the schema page, they repeat the search with `rg`, and they read a second page because the first result wasn't the right one. Without these steps, WikiD needs fewer calls than plain text search.
 
-Agents lose the time after the search. They open the schema page, they repeat the search with `rg`, and they read a second page because the first result wasn't the right one. Without these steps, WikiD needs fewer calls than plain text search.
-
-## Expected outcome
+## Decision rule
 
 The rule for the end result, on at least two of three repositories:
 
@@ -89,12 +100,3 @@ Rules for a fair measurement:
 - Ranking is tuned only on `agent-swarm`. The other two repositories check it: `HHS/simpler-grants-gov` with 287 documents, and the runbooks of GitLab with 1,005 documents.
 - The versions run mixed and at the same time, so that a slow minute hits all of them.
 - Times count only when no migration runs beside them.
-
-## Learnings
-
-- One sentence in the agent instructions is a strong opponent. Compare with that, and not only with a repository without any hint.
-- A search for `mintToken` missed every page that writes the name only in backticks. The rule came from the default of MiniSearch, which splits at punctuation and not at symbols. Our tests compared WikiD with that rule, so they proved the mistake right. A search that a real agent typed showed it.
-- Check every reference answer against the code. Plans grow old, and agents that read the code were marked wrong for the newer fact.
-- Astra sometimes repeats a piece of a command without end. Stop such a run, repeat it and count it separately. Otherwise it looks like a wrong answer.
-- WikiD reads `.md` files only. The runbooks of `ministryofjustice/modernisation-platform` are `.html.md.erb` templates, so that repository dropped out of the test. Many documentation sites use such endings.
-- Astra copied 28 status words for plans instead of merging them. The setup guide now has a step for that.

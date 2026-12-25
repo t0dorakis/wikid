@@ -1,6 +1,7 @@
 ---
 title: "One npm package per platform"
 type: decision
+description: "Ship one npm package per platform as optional dependencies and never an install script, because pnpm fails an install that has one."
 created: 2026-12-24
 updated: 2026-12-24
 status: accepted

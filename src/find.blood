@@ -1,4 +1,4 @@
-/// `wikid find`: ranked pages with the lines that matched.
+/// `wikid find`: ranked pages, each with one sentence.
 namespace wikid.find
 
 pub const MAX_LIMIT: u64 = 50
@@ -10,6 +10,8 @@ pub struct Options {
     pub offset: u64 = 0
     pub kind: Option<str> = .None
     pub status: Option<str> = .None
+    /// Whether to show the lines that matched.
+    pub excerpts: bool = false
 }
 
 pub struct Result {
@@ -18,6 +20,8 @@ pub struct Result {
     pub title: str
     pub status: Option<str>
     pub updated: Option<str>
+    /// What the page teaches, or its title when it has no text to say so.
+    pub about: str
     pub snippets: Vec<wikid.snippet.Snippet>
 }
 
@@ -28,6 +32,7 @@ pub struct Found {
     pub limit: u64
     /// The command that shows the next results, if there are more.
     pub follow_up: Option<str>
+    pub excerpts: bool
     pub results: Vec<Result>
 }
 
@@ -62,14 +67,16 @@ pub fn run(c: wikid.contract.Contract, o: Options) -> Found
             title: corpus.items[i].title.clone(),
             status: corpus.items[i].status.clone(),
             updated: corpus.items[i].updated.clone(),
-            snippets: wikid.snippet.pick(search.query, corpus.items[i].sources),
+            about: if corpus.items[i].summary.is_empty() { corpus.items[i].title.clone() } else { corpus.items[i].summary.clone() },
+            snippets: if o.excerpts { wikid.snippet.pick(search.query, corpus.items[i].sources) } else { [] },
         })
     }
-    let found = Found { query, total: order.len(), offset: o.offset, limit: o.limit, follow_up: .None, results }
+    let found = Found { query, total: order.len(), offset: o.offset, limit: o.limit, follow_up: .None, excerpts: o.excerpts, results }
     if found.next() is .Some(next) {
         let more = "${c.command} find ${wikid.output.shell_word(found.query)} --limit ${o.limit} --offset $next"
         if o.kind is .Some(kind) { more.push(" --type ${wikid.output.shell_word(kind)}") }
         if o.status is .Some(status) { more.push(" --status ${wikid.output.shell_word(status)}") }
+        if o.excerpts { more.push(" --excerpts") }
         found.follow_up = .Some(more)
     }
     found
@@ -112,21 +119,26 @@ priv fn rank(c: wikid.contract.Contract, corpus: wikid.corpus.Corpus, q: wikid.s
 pub fn Found.to_value(f: Found) -> std.json.Value {
     let results = std.buf.new<std.json.Value>()
     for r in f.results {
-        let snippets = std.buf.new<std.json.Value>()
-        for s in r.snippets {
-            let o = wikid.output.object()
-            o.push("path", .Str(s.path.clone()))
-            o.push("startLine", std.json.Value.from_u64(s.start_line))
-            o.push("endLine", std.json.Value.from_u64(s.end_line))
-            o.push("text", .Str(s.text.clone()))
-            snippets.push(o.finish())
-        }
         let o = wikid.output.object()
         o.push("path", .Str(r.path.clone()))
-        o.push("type", .Str(r.kind.clone()))
-        o.push("title", .Str(r.title.clone()))
         o.push("status", wikid.output.optional(r.status))
         o.push("updated", wikid.output.optional(r.updated))
+        o.push("about", .Str(r.about.clone()))
+        if !f.excerpts {
+            results.push(o.finish())
+            continue
+        }
+        let snippets = std.buf.new<std.json.Value>()
+        for s in r.snippets {
+            let lines = wikid.output.object()
+            lines.push("path", .Str(s.path.clone()))
+            lines.push("startLine", std.json.Value.from_u64(s.start_line))
+            lines.push("endLine", std.json.Value.from_u64(s.end_line))
+            lines.push("text", .Str(s.text.clone()))
+            snippets.push(lines.finish())
+        }
+        o.push("type", .Str(r.kind.clone()))
+        o.push("title", .Str(r.title.clone()))
         o.push("snippets", .List(move snippets))
         results.push(o.finish())
     }

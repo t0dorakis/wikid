@@ -44,6 +44,8 @@ test "the next command repeats the filters and quotes them" {
         let f = run(c, Options { query: "it's", limit: 1, kind: .Some("concept"), status: .Some("in work") })?
         let end = "find 'it'\\''s' --limit 1 --offset 1 --type concept --status 'in work'"
         assert f.follow_up is .Some(more) && more.ends_with(end)
+        let long = run(c, Options { query: "it's", limit: 1, excerpts: true })?
+        assert long.follow_up is .Some(with) && with.ends_with("--limit 1 --offset 1 --excerpts")
     }
 }
 
@@ -143,7 +145,30 @@ test "an exact title comes first, then a document, then the rest" {
 
 test "the answer names every field once" {
     let snippet = wikid.snippet.Snippet { path: "p", start_line: 2, end_line: 3, text: "t" }
-    let r = Result { path: "p", kind: "k", title: "T", status: .Some("s"), updated: .None, snippets: [snippet] }
-    let f = Found { query: "q", total: 3, offset: 1, limit: 1, follow_up: .Some("more"), results: [r] }
-    assert f.to_value().encode() == "{\"query\":\"q\",\"totalMatches\":3,\"offset\":1,\"limit\":1,\"nextOffset\":2,\"results\":[{\"path\":\"p\",\"type\":\"k\",\"title\":\"T\",\"status\":\"s\",\"updated\":null,\"snippets\":[{\"path\":\"p\",\"startLine\":2,\"endLine\":3,\"text\":\"t\"}]}],\"followUp\":\"more\"}"
+    let r = Result { path: "p", kind: "k", title: "T", status: .Some("s"), updated: .None, about: "A.", snippets: [snippet] }
+    let f = Found { query: "q", total: 3, offset: 1, limit: 1, follow_up: .Some("more"), excerpts: true, results: [r.clone(), r] }
+    let start = "{\"query\":\"q\",\"totalMatches\":3,\"offset\":1,\"limit\":1,\"nextOffset\":2,\"results\":["
+    let one = "{\"path\":\"p\",\"status\":\"s\",\"updated\":null,\"about\":\"A.\""
+    let more = ",\"type\":\"k\",\"title\":\"T\",\"snippets\":[{\"path\":\"p\",\"startLine\":2,\"endLine\":3,\"text\":\"t\"}]"
+    assert f.to_value().encode() == "$start$one$more},$one$more}],\"followUp\":\"more\"}"
+    f.excerpts = false
+    assert f.to_value().encode() == "$start$one},$one}],\"followUp\":\"more\"}"
+}
+
+test "a result says its sentence, else its first paragraph, else its title" {
+    // The configured field, whether the page has one, and whether it has a paragraph.
+    for picks in wikid.proof.every([2, 3, 2, 2]) {
+        provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks } {
+            let field = ["description", "tldr"][picks[0]]
+            let part = if picks[0] == 1 { "\"find\": { \"sentence\": \"tldr\" }, " } else { "" }
+            wikid.repo.put("wikid.config.json", wikid.repo.config().replace("\"orient\": {", "$part\"orient\": {"))?
+            let c = wikid.contract.load(.Some(wikid.repo.CONFIG))?
+            let header = ["", "description: Said here.\n", "tldr: Said there.\n"][picks[1]]
+            let text = if picks[2] == 1 { "\nThe text.\n" } else { "" }
+            wikid.repo.put("wiki/concepts/a.md", "---\ntitle: Needle\n$header---\n# Needle\n$text")?
+            let f = run(c, Options { query: "needle", limit: 1, excerpts: picks[3] == 1 })?
+            let want = if header.contains(field) { if picks[1] == 1 { "Said here." } else { "Said there." } } else if picks[2] == 1 { "The text." } else { "Needle" }
+            wikid.proof.expect(f.results[0].about == want && f.results[0].snippets.is_empty() == (picks[3] == 0), "$picks: ${f.results[0].about}")
+        }
+    }
 }

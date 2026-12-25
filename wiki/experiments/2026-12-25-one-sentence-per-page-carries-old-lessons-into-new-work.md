@@ -1,9 +1,11 @@
 ---
 title: "One sentence per page carries old lessons into new work"
 type: experiment
+description: "A list of 30 pages with one lesson each brought old knowledge into more plans than excerpts did; file links and topics added nothing we could prove."
 created: 2026-12-25
 updated: 2026-12-25
 status: running
+ends: 2027-01-31
 relations:
   supersedes: []
   related:
@@ -13,11 +15,23 @@ relations:
 
 State: a list of 30 pages with one sentence each is the best version so far. Its lead over one sentence in the agent instructions can still be chance. Links to code files, topics from a glossary and other names for a term brought nothing that we could prove.
 
+## Result
+
+- Reading decides. Plans were right in 84 % of the runs in which the agent had read the lesson, and in 49 % of the runs in which the page never appeared. Part of that gap comes from the tasks themselves.
+- Don't connect pages with file paths. Paths die within months, and one busy file was ruled by 67 pages.
+- Links that already exist between pages rarely lead to the right one: they added 1 of 40 tasks to a plain search.
+- Words from a glossary, added to the text of a page, don't improve the word search. Neither do its description or typical situations.
+- A note such as "107 commits changed this code after the page" appears on nearly every page in a fast repository. It warns about nothing.
+- An instruction to search "with each file" made agents search almost five times per task. Ask for one search.
+- Requests sometimes demand the known mistake. Agents then followed the request although they had read the lesson.
+
+## Valid for
+
+Plans by Astra 6.3 in repositories with hundreds of pages, where the request uses other words than the page. A small wiki needs no list, because an agent can read all of it.
+
 ## Problem
 
 An agent that works on a feature should learn from earlier decisions, experiments and runbooks, also when the request doesn't mention them. It should do so without reading much, and an outdated page must not mislead it.
-
-## Evidence
 
 The tasks come from two public repositories, `desplega-ai/agent-swarm` and `HHS/simpler-grants-gov`. Each task is a feature request whose plan goes wrong without one lesson from one old page. The request never hints at that page.
 
@@ -26,7 +40,7 @@ The tasks come from two public repositories, `desplega-ai/agent-swarm` and `HHS/
 
 Astra 6.3 wrote the plans. Claude Sonnet judged them against the lesson and didn't know the version. In 25 of the 41 harder tasks, the code or a comment teaches the lesson as well.
 
-## Intervention
+## Change
 
 1. **Files:** a page lists the code files that it rules, and `find --file` shows at most three of these pages.
 2. **Sentences:** `find` lists 30 pages with one sentence each instead of 8 pages with excerpts. The sentence states the lesson.
@@ -34,11 +48,9 @@ Astra 6.3 wrote the plans. Claude Sonnet judged them against the lesson and didn
 
 A model wrote the sentences, files and topics for all 913 pages without knowing the tasks.
 
-## Hypothesis
+**What we expected:** A word search can't connect a request with a page that uses other words. An agent can, when it sees enough pages in few words.
 
-A word search can't connect a request with a page that uses other words. An agent can, when it sees enough pages in few words.
-
-## Expected outcome
+## Decision rule
 
 More plans respect the lesson than with one sentence in the agent instructions that names the folders. We didn't fix a number before the first round. That is a weakness of this experiment, so the next step below has one.
 
@@ -75,15 +87,17 @@ How many code files of an earlier day still exist at the same path:
 | `agent-swarm` | 92 % | 65 % |
 | `HHS/simpler-grants-gov` | 85 % | 82 % |
 
-## Learnings
+### Built into the program, planned by Claude Sonnet
 
-- Reading decides. Plans were right in 84 % of the runs in which the agent had read the lesson, and in 49 % of the runs in which the page never appeared. Part of that gap comes from the tasks themselves.
-- Don't connect pages with file paths. Paths die within months, and one busy file was ruled by 67 pages.
-- Links that already exist between pages rarely lead to the right one: they added 1 of 40 tasks to a plain search.
-- Words from a glossary, added to the text of a page, don't improve the word search. Neither do its description or typical situations.
-- A note such as "107 commits changed this code after the page" appears on nearly every page in a fast repository. It warns about nothing.
-- An instruction to search "with each file" made agents search almost five times per task. Ask for one search.
-- Requests sometimes demand the known mistake. Agents then followed the request although they had read the lesson.
+The limit for Astra was reached, so Claude Sonnet 5.6 wrote these plans. The numbers can't be added to the rounds above. One round, 50 harder tasks in three public repositories (`agent-swarm`, `simpler-grants-gov` and the GitLab runbooks):
+
+| Version | Respects the lesson | Makes the known mistake | New tokens | Cached tokens | Written tokens |
+|---|---|---|---|---|---|
+| One sentence in the instructions | 38 of 50 | 8 | 37.6k | 142k | 3.7k |
+| `find` with 8 pages and excerpts | 34 of 50 | 10 | 37.5k | 133k | 3.5k |
+| `find` with 30 sentences | 36 of 50 | 7 | 44.4k | 190k | 4.1k |
+
+The tokens are the mean per task. The list of sentences brought no difference that we could prove (6 tasks better and 4 worse than excerpts, p = 0.75), and it cost 18 % more new and 43 % more cached tokens. The decision rule doesn't hold in this round. Lists of 15 pages with several searches gave 29 of 41 in the first two repositories, the same as 30 pages. The usage limit ended that run before the third one.
 
 ## Next step
 

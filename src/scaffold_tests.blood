@@ -82,7 +82,8 @@ test "a wiki from the starter configuration takes a page of every type" {
         for t in c.page_types {
             names.push(t.name.clone())
             let _ = wikid.page.create(c, wikid.page.Options {
-                kind: t.name.clone(), title: "My ${t.name}", slug: .None, status: .None, date: .None, sources: [], relations: [], fields: [], dry_run: false,
+                kind: t.name.clone(), title: "My ${t.name}", slug: .None, status: .None, date: .None, sources: [], relations: [],
+                fields: if t.name == "experiment" { ["description=One sentence.", "ends=1970-01-02"] } else { ["description=One sentence."] }, dry_run: false,
             })?
             assert (wikid.files.read("/repo/wiki/SCHEMA.md") ?? "").contains("## ${t.name}\n")
             // Every type knows that a newer page can replace one.

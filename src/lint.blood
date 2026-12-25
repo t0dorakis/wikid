@@ -39,6 +39,8 @@ priv struct Page {
     status: str
     /// Days since 1970, from the last known date.
     day: Option<i64>
+    /// The fields with a deadline that counts in the status of this page.
+    deadlines: Vec<(str, i64)>
 }
 
 /// Runs every check.
@@ -62,6 +64,12 @@ pub fn run(c: wikid.contract.Contract) -> Report needs { std.sys.Fs, std.sys.Clo
     }
     for p in pages { check_wikilinks(c.checks, p, slugs, mut findings) }
     let today = std.sys.Clock.wall().ns.div_floor(86_400_000_000_000)
+    for p in pages {
+        for (name, day) in p.deadlines {
+            if day >= today { continue }
+            note(mut findings, c.checks.overdue_pages, p.path, "$name was ${today - day} day(s) ago and the status is still ${p.status}; write down the result, or set a new date")
+        }
+    }
     check_connected(c, pages, slugs, today, mut findings)
     check_log(c, mut findings)
     check_index(c, mut findings)
@@ -102,7 +110,7 @@ priv fn read_page(c: wikid.contract.Contract, path: str) -> Page needs { std.sys
     let slug: str = path[..path.len() - 3].clone()
     let p = Page {
         path: path.clone(), slug: slug.clone(), tail: (std.path.file_name_view(slug) ?? "").to_owned(),
-        findings: [], references: [], wikilinks: [], links: [], status: "", day: .None,
+        findings: [], references: [], wikilinks: [], links: [], status: "", day: .None, deadlines: [],
     }
     let expected = c.type_for(path)
     let folder: view str = std.path.parent_view(path) ?? ""
@@ -232,8 +240,11 @@ priv fn check_field(m: wikid.frontmatter.Metadata, f: wikid.contract.Field, mut 
 
 /// Checks one value against the list of allowed ones.
 priv fn check_value(f: wikid.contract.Field, text: str, mut p: Page) {
-    if f.values.is_empty() || f.values.contains(text) { return }
     let path = p.path.clone()
+    if f.max_length is .Some(most) && f.is_too_long(text) {
+        error(mut p.findings, path, "${f.name} has ${wikid.unicode.units(text)} characters, and at most $most are allowed")
+    }
+    if f.values.is_empty() || f.values.contains(text) { return }
     error(mut p.findings, path, "${f.name} must be one of ${std.text.join(f.values, ", ")} (got: ${std.json.encode(text)})")
 }
 
@@ -250,6 +261,10 @@ priv fn check_metadata(c: wikid.contract.Contract, m: wikid.frontmatter.Metadata
     }
     p.status = m.text("status") ?? ""
     p.day = wikid.corpus.either(day_of(m, "updated"), day_of(m, "created"))
+    for f in fields_for(c, path) {
+        if !f.due_while.contains(p.status) { continue }
+        if day_of(m, f.name) is .Some(day) { p.deadlines.push((f.name.clone(), day)) }
+    }
     let .Some(t) = c.type_for(path) else { return }
     let kind = m.text("type") ?? t.name.clone()
     if kind != t.name {

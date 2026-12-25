@@ -20,6 +20,7 @@ pub struct Item {
     pub title: str
     pub status: Option<str>
     pub updated: Option<str>
+    /// What the page teaches in one sentence. Without one in the header, its first paragraph.
     pub summary: str
     pub headings: str
     /// The body, when it isn't simply the first source.
@@ -89,7 +90,7 @@ pub fn load(c: wikid.contract.Contract, search: Option<Search>) -> Corpus needs 
         chunks.push((at, std.num.min(at + CHUNK, jobs.len())))
         at += CHUNK
     }
-    let parts = std.tasks.par_map_dynamic(chunks, 1) { r => read_all(jobs.view_of()[r.0..r.1], c.relations, search) }
+    let parts = std.tasks.par_map_dynamic(chunks, 1) { r => read_all(jobs.view_of()[r.0..r.1], c, search) }
     let loaded: Vec<Loaded> = []
     for part in move parts { for one in move part { loaded.push(one) } }
     associate(mut loaded, search)
@@ -103,11 +104,11 @@ pub fn load(c: wikid.contract.Contract, search: Option<Search>) -> Corpus needs 
     Corpus { items, scans }
 }
 
-priv fn read_all(jobs: [Job], relations: Vec<str>, search: Option<Search>) -> Vec<Loaded> needs { std.sys.Fs } {
+priv fn read_all(jobs: [Job], c: wikid.contract.Contract, search: Option<Search>) -> Vec<Loaded> needs { std.sys.Fs } {
     let out: Vec<Loaded> = []
     let seen = wikid.words.WordSet.new()
     for job in jobs {
-        let .Some(item) = read_item(job, relations) else { continue }
+        let .Some(item) = read_item(job, c) else { continue }
         let scan: Option<wikid.search.Scan> = if job.role is .Binary { .None } else { scan_item(item, search, mut seen) }
         out.push(Loaded { item, scan })
     }
@@ -263,7 +264,7 @@ priv fn blank(job: Job) -> Item {
     }
 }
 
-priv fn read_item(job: Job, relations: Vec<str>) -> Option<Item> needs { std.sys.Fs } {
+priv fn read_item(job: Job, c: wikid.contract.Contract) -> Option<Item> needs { std.sys.Fs } {
     let it = blank(job)
     match job.role {
         .Binary => {
@@ -301,10 +302,10 @@ priv fn read_item(job: Job, relations: Vec<str>) -> Option<Item> needs { std.sys
         it.title = metadata.text("title") ?? wikid.frontmatter.title(body, job.slug)
         it.status = metadata.text("status")
         it.updated = metadata.text("updated")
-        it.summary = wikid.frontmatter.summary(body)
+        it.summary = metadata.text(c.sentence) ?? wikid.frontmatter.summary(body)
         it.headings = wikid.frontmatter.headings(body)
         let related: Vec<Vec<str>> = []
-        for kind in relations { related.push(metadata.relation(kind)) }
+        for kind in c.relations { related.push(metadata.relation(kind)) }
         it.page = .Some(Page {
             slug: job.slug.clone(), created: metadata.text("created"), relations: related, sources: metadata.list("sources"),
         })

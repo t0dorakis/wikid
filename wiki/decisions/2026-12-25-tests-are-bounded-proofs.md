@@ -1,6 +1,7 @@
 ---
 title: "Tests are bounded proofs"
 type: decision
+description: "Test a rule for every case of a small space and plant mistakes to test the tests, because an example can repeat the mistake of the code."
 created: 2026-12-25
 updated: 2026-12-25
 status: accepted
