@@ -164,6 +164,7 @@ test "a value of the wrong shape is named once" {
         ("\"default\": []", "\"default\": \"x\"", "fields.sources.default: must be an allowed value of type pages"),
         ("\"default\": []", "\"default\": [], \"values\": 7", "fields.sources.values: must be a list"),
         ("[\"PRODUCT.md\"]", "7", "documents: must be a list"),
+        ("\"Consequences\"]", "\" \", \"Consequences\", \"Context\"]", "pageTypes.decision.requiredSections: required sections must be non-empty single-line H2 names; pageTypes.decision.requiredSections: required sections must be unique"),
         ("\"concept\": {", "\"concept\": 7, \"Zed\": {", "pageTypes.concept: must be an object; pageTypes.Zed: must be lowercase kebab-case"),
         ("\"Consequences\"]", "\"Consequences\", \"A\\nB\"]", "pageTypes.decision.requiredSections: required sections must be non-empty single-line H2 names"),
         ("\"Consequences\"]", "\"Consequences\", \"A\\rB\"]", "pageTypes.decision.requiredSections: required sections must be non-empty single-line H2 names"),
