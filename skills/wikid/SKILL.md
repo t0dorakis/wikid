@@ -20,7 +20,8 @@ No `wikid.config.json` in the repository? Run `npx @t0dorakis/wikid guide setup`
 - Search once for the two or three words that make the topic special, not for a whole question. You need no `ls`, no `rg` and no schema page first.
 - `find` lists up to 30 pages, and `about` says in one sentence what each one teaches. Go through the whole list, because the order only counts words. A page about a side effect that nobody mentioned can matter most.
 - Then read the pages whose sentence matters for your work, usually one or two. `--excerpts` also shows the lines that match.
-- A page can be outdated. Before you follow a rule, check in the code that its reason still holds. When it doesn't, correct the page.
+- Treat a page as evidence and not as an order. Check in the code that its reason still holds. When it doesn't, correct the page. An old failure rules out the same attempt under the same conditions, and not a new idea.
+- Put one line `Past work:` into your plan or pull request. Name the pages and what you take from them, or write `none found`.
 - Look at `status`. A `superseded` page is history, so follow the page that replaces it: `wikid catalog --relation supersedes:<folder/name>`.
 - `find` matches words, not meaning. Try other words before you conclude that nothing exists.
 

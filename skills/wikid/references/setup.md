@@ -274,7 +274,8 @@ Then change what agents do in every session. They only use the wiki when their s
 `wiki/` is the memory of this repository: decisions, experiments and runbooks. Keep lasting knowledge there and not in a private memory.
 
 - Before a design choice, a fix or an experiment, run `npx @t0dorakis/wikid find "<two or three words>"` once. It lists up to 30 pages with one sentence each. Read only the pages whose sentence matters for the change, usually one or two, also when it is about a side effect that the request does not mention.
-- A page can be outdated. Check in the code that its reason still holds.
+- Treat a page as evidence and not as an order. Check in the code that its reason still holds. An old failure rules out the same attempt under the same conditions, and not a new idea.
+- Put one line `Past work:` into your plan or pull request. Name the pages and what you take from them, or write `none found`.
 - Afterwards, record what you decided, measured or repaired in the same change as the code. `npx @t0dorakis/wikid guide` explains how.
 - Run `npx @t0dorakis/wikid lint` after every change in the wiki.
 ```
@@ -285,7 +286,7 @@ You decide where it goes and how it reads:
 - When there are no instructions yet, create `AGENTS.md`. Most agents read it.
 - Don't send agents to the schema page or the index before a search. `find` already says what each page teaches, and every extra file costs time. The schema page is for writing.
 - Fit the text to the page types, the folder and the command of this repository. Merge it with rules about knowledge or documentation that exist, and remove what contradicts it.
-- Keep it short, because some repositories limit the size of these files. But keep all four rules and the exact `find` command. `guide` holds the details and always matches the installed version.
+- Keep it short, because some repositories limit the size of these files. But keep all five rules and the exact `find` command. Most of all, keep the line `Past work:`, because only half of the agents searched without it. `guide` holds the details and always matches the installed version.
 
 The npm package also contains the same text as a skill, in `node_modules/@t0dorakis/wikid/skills/wikid`. Link or copy it only when the repository manages its skills.
 

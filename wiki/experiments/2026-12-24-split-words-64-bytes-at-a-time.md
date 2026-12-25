@@ -5,6 +5,7 @@ description: "Splitting text into words 64 bytes at a time made search 20% faste
 created: 2026-12-24
 updated: 2026-12-24
 status: validated
+goal: speed
 relations:
   supersedes: []
   related:

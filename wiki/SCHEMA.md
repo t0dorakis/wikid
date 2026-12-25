@@ -8,7 +8,7 @@ A choice between real alternatives that somebody could want to undo later. Write
 
 ## experiment
 
-A change that should improve a number. Write the hypothesis and the decision rule before you measure. Add the result to the same page, also when the idea failed.
+A change that should improve one of the three numbers in [GOALS.md](../GOALS.md). Name it in `goal`. Write the hypothesis and the decision rule before you measure. Add the result to the same page, also when the idea failed.
 
 ## runbook
 

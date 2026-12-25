@@ -5,6 +5,7 @@ description: "A short section in the instructions that agents always load made 8
 created: 2026-12-25
 updated: 2026-12-25
 status: validated
+goal: knowledge
 relations:
   supersedes: []
   related:
