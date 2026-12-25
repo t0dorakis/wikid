@@ -1,0 +1,41 @@
+// Installs the packed packages in an empty project, as a user would, and runs the program.
+// Run: node npm/test-install.mjs <output folder of pack.mjs>
+import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+
+const packages = resolve(process.argv[2] ?? "")
+const project = mkdtempSync(join(tmpdir(), "wikid-install-"))
+const { version } = JSON.parse(readFileSync(join(packages, "wikid/package.json"), "utf8"))
+
+/** Runs a command that npm installed, or npm itself. Windows starts both through a shell. */
+function run(command, args, cwd = project) {
+  const done = spawnSync(command, args, { cwd, encoding: "utf8", shell: process.platform === "win32" })
+  if (done.error) throw done.error
+  return done
+}
+
+function succeed(command, args, cwd) {
+  const done = run(command, args, cwd)
+  assert.equal(done.status, 0, `${command} ${args.join(" ")}\n${done.stdout}${done.stderr}`)
+  return done.stdout
+}
+
+writeFileSync(join(project, "package.json"), '{"private":true}\n')
+const tarballs = ["wikid", `wikid-${process.platform}-${process.arch}`].map((name) => {
+  const [packed] = Object.values(JSON.parse(succeed("npm", ["pack", "--json", "--pack-destination", project], join(packages, name))))
+  return `./${packed.filename}`
+})
+succeed("npm", ["install", "--no-audit", "--no-fund", ...tarballs])
+
+const wikid = join(project, "node_modules/.bin/wikid")
+const repo = join(project, "repo")
+mkdirSync(repo)
+assert.match(succeed(wikid, ["--version"], repo), new RegExp(version.replaceAll(".", "\\.")))
+succeed(wikid, ["init"], repo)
+succeed(wikid, ["lint"], repo)
+assert.equal(typeof JSON.parse(succeed(wikid, ["find", "wiki", "--json"], repo)).totalMatches, "number")
+assert.equal(run(wikid, ["read", "nope"], repo).status, 64)
+console.log(`WikiD ${version} works on ${process.platform} ${process.arch}`)
