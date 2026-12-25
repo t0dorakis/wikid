@@ -208,6 +208,16 @@ test "wikilinks are lowercase paths between double brackets" {
     wikid.proof.lists(5, 6) { picks => finds_wikilinks(wikid.proof.spell(["[[a/b]]", "[", "]", "a", " "], picks)) }.check()
 }
 
+test "a paragraph without a link doesn't hide the next one" {
+    wikid.proof.lists(4, 5) { picks =>
+        let p = Page { path: "", slug: "", tail: "", findings: [], references: [], wikilinks: [], links: [], day: .None }
+        read_links(wikid.proof.spell(["plain\n\n", "[[a]]\n\n", "# T\n\n", "```\n[[b]]\n```\n\n"], picks), mut p)
+        let want: u64 = 0
+        for i in picks { if i == 1 { want += 1 } }
+        p.wikilinks.len() == want
+    }.check()
+}
+
 test "links are read from prose only" {
     let texts: [(str, str, str); 13] = [
         ("[[a]] and [[b/c]]", "a b/c", ""), ("# [[a]]", "a", ""), ("- [[a]]", "a", ""), ("`[[a]]`", "", ""), ("```\n[[a]]\n[x](y.md)\n```", "", ""),
