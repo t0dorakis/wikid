@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+tools/check.sh
+if ! git diff --cached --quiet -- .github; then tools/check-workflows.sh; fi

@@ -141,9 +141,9 @@ WIKID=$PWD/wikid RG=$(which rg) node bench/compare.mjs /tmp/bench-wiki
 ## Develop
 
 ```sh
-blood check
+git config core.hooksPath .githooks # once: check every commit and push
+tools/check.sh                      # types and lint rules
 blood test
-blood lint
 node tools/mutate.mjs find
 ```
 

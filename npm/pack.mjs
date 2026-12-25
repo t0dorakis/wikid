@@ -1,6 +1,8 @@
-// Builds the npm packages: one small main package and one package per platform.
+// Packs one npm package for each program that build.sh made, and the small main package.
 // Run: node npm/pack.mjs <output folder of build.sh> <output folder>
+import { spawnSync } from "node:child_process"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 
 const [programs, out] = process.argv.slice(2)
@@ -21,28 +23,36 @@ const platforms = [
 ]
 
 fs.rmSync(out, { recursive: true, force: true })
+fs.mkdirSync(out, { recursive: true })
+const work = fs.mkdtempSync(path.join(os.tmpdir(), "wikid-pack-"))
+process.on("exit", () => fs.rmSync(work, { recursive: true, force: true }))
+
 main.optionalDependencies = {}
-for (const [os, cpu, licenses] of platforms) {
-  const file = os === "win32" ? "wikid.exe" : "wikid"
-  const name = `${main.name}-${os}-${cpu}`
-  const dir = path.join(out, `wikid-${os}-${cpu}`)
-  fs.mkdirSync(dir, { recursive: true })
-  fs.copyFileSync(path.join(programs, `${os}-${cpu}`, file), path.join(dir, file))
+for (const [system, cpu, licenses] of platforms) {
+  const file = system === "win32" ? "wikid.exe" : "wikid"
+  const name = `${main.name}-${system}-${cpu}`
+  main.optionalDependencies[name] = version
+  const program = path.join(programs, `${system}-${cpu}`, file)
+  if (!fs.existsSync(program)) continue
+  const dir = path.join(work, `${system}-${cpu}`)
+  fs.mkdirSync(dir)
+  fs.copyFileSync(program, path.join(dir, file))
   fs.chmodSync(path.join(dir, file), 0o755)
   fs.copyFileSync(path.join(here, "../LICENSE"), path.join(dir, "LICENSE"))
   fs.mkdirSync(path.join(dir, "licenses"))
   for (const name of licenses) fs.copyFileSync(path.join(programs, "licenses", name), path.join(dir, "licenses", name))
   const { license, author, repository } = main
-  const description = `The WikiD program for ${os} ${cpu}`
-  write(dir, { name, version, description, license, author, repository, os: [os], cpu: [cpu], files: [file, "licenses"], preferUnplugged: true })
-  main.optionalDependencies[name] = version
+  const description = `The WikiD program for ${system} ${cpu}`
+  pack(dir, { name, version, description, license, author, repository, os: [system], cpu: [cpu], files: [file, "licenses"], preferUnplugged: true })
 }
 
-const dir = path.join(out, "wikid")
+const dir = path.join(work, "wikid")
 fs.cpSync(path.join(here, "wikid"), dir, { recursive: true })
 for (const file of ["README.md", "LICENSE"]) fs.copyFileSync(path.join(here, "..", file), path.join(dir, file))
-write(dir, main)
+pack(dir, main)
 
-function write(dir, manifest) {
+function pack(dir, manifest) {
   fs.writeFileSync(path.join(dir, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`)
+  const done = spawnSync("npm", ["pack", "--ignore-scripts", "--pack-destination", path.resolve(out)], { cwd: dir, stdio: ["ignore", "inherit", "ignore"] })
+  if (done.error ?? done.status) throw done.error ?? new Error(`npm pack failed for ${manifest.name}`)
 }

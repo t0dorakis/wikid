@@ -1,0 +1,7 @@
+rules:
+  anonymous-definition:
+    # The name of a job doesn't change what it does.
+    disable: true
+  self-repository:
+    # GitHub reads a local reusable workflow from the commit of its caller, with ./ as well.
+    disable: true

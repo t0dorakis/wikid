@@ -2,13 +2,15 @@
 // Run: node npm/test-install.mjs <output folder of pack.mjs>
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
 const packages = resolve(process.argv[2] ?? "")
+const files = readdirSync(packages)
+const version = files.map((file) => /^t0dorakis-wikid-(\d.*)\.tgz$/.exec(file)?.[1]).find(Boolean)
+assert(version, `no main package in ${packages}`)
 const project = mkdtempSync(join(tmpdir(), "wikid-install-"))
-const { version } = JSON.parse(readFileSync(join(packages, "wikid/package.json"), "utf8"))
 
 /** Runs a command that npm installed, or npm itself. Windows starts both through a shell. */
 function run(command, args, cwd = project) {
@@ -24,11 +26,8 @@ function succeed(command, args, cwd) {
 }
 
 writeFileSync(join(project, "package.json"), '{"private":true}\n')
-const tarballs = ["wikid", `wikid-${process.platform}-${process.arch}`].map((name) => {
-  const [packed] = Object.values(JSON.parse(succeed("npm", ["pack", "--json", "--pack-destination", project], join(packages, name))))
-  return `./${packed.filename}`
-})
-succeed("npm", ["install", "--no-audit", "--no-fund", ...tarballs])
+const platform = `t0dorakis-wikid-${process.platform}-${process.arch}-${version}.tgz`
+succeed("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", join(packages, `t0dorakis-wikid-${version}.tgz`), join(packages, platform)])
 
 const wikid = join(project, "node_modules/.bin/wikid")
 const repo = join(project, "repo")

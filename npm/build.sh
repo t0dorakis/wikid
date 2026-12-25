@@ -3,42 +3,46 @@
 # Usage: npm/build.sh <output folder>
 #
 # A Mac needs Blood and builds its own program. Linux needs Docker, and Linux x86 also builds the
-# Windows program. Blood needs a real x86 processor with AVX2 for that.
+# Windows program. Blood needs an x86 processor with AVX2 for that.
 set -eu
 mkdir -p "${1:?usage: npm/build.sh <output folder>}"
 out=$(cd "$1" && pwd)
 cd "$(dirname "$0")/.."
 
+# Runs in a copy of the last commit, on a Mac or in the container. $1 is the output folder.
+build='
+  set -eu
+  mkdir -p "$1/licenses"
+  cp "$HOME/.blood/default/LICENSE" "$1/licenses/blood.txt"
+  cp "$HOME/.blood/default/THIRD-PARTY-NOTICES.md" "$1/licenses/blood-third-party.md"
+  cp "$HOME/.blood/default/UNICODE-LICENSE.txt" "$1/licenses/unicode.txt"
+  if [ -d /licenses ]; then cp /licenses/* "$1/licenses"; fi
+  program() { mkdir -p "$1"; shift; blood build "$@"; }
+  blood pkg fetch
+  tools/check.sh
+  blood test & jobs=$!
+  case "$(uname -sm)" in
+    "Darwin arm64") program "$1/darwin-arm64" -o "$1/darwin-arm64/wikid" & jobs="$jobs $!" ;;
+    "Linux aarch64") program "$1/linux-arm64" --target aarch64-unknown-linux-musl -o "$1/linux-arm64/wikid" & jobs="$jobs $!" ;;
+    "Linux x86_64")
+      program "$1/linux-x64" --target x86_64-unknown-linux-musl -o "$1/linux-x64/wikid" & jobs="$jobs $!"
+      program "$1/win32-x64" --target windows-x64 -o "$1/win32-x64/wikid.exe" & jobs="$jobs $!"
+      ;;
+  esac
+  for job in $jobs; do wait "$job"; done
+'
 case "$(uname -sm)" in
   "Darwin arm64")
     source=$(mktemp -d)
     trap 'rm -rf "$source"' EXIT
     git archive HEAD | tar x -C "$source"
-    mkdir -p "$out/darwin-arm64"
     cd "$source"
-    blood pkg fetch
-    blood test
-    blood build -o "$out/darwin-arm64/wikid"
+    sh -c "$build" build "$out"
     ;;
   "Linux x86_64" | "Linux aarch64")
-    version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' package.blood)
-    docker build -q --build-arg "BLOOD_VERSION=$version" -t wikid-build npm
+    docker build -q -t wikid-build npm
     # The results come back on stdout.
-    git archive HEAD | docker run --rm -i wikid-build sh -euc '
-      {
-        tar x
-        blood pkg fetch
-        blood test
-        case "$(uname -m)" in x86_64) name=linux-x64 ;; *) name=linux-arm64 ;; esac
-        mkdir -p "/out/$name"
-        blood build --target "$(uname -m)-unknown-linux-musl" -o "/out/$name/wikid"
-        if [ "$name" = linux-x64 ]; then
-          mkdir /out/win32-x64
-          blood build --target windows-x64 -o /out/win32-x64/wikid.exe
-          cp -R /licenses /out/licenses
-        fi
-      } >&2
-      tar c -C /out .' | tar x -C "$out"
+    git archive HEAD | docker run --rm -i wikid-build sh -euc "{ tar x; sh -c '$build' build /out; } >&2; tar c -C /out ." | tar x -C "$out"
     ;;
   *)
     echo "there is no build for $(uname -sm)" >&2
