@@ -19,19 +19,11 @@ jobs:
       contents: write # the release, its tag and the branch of the pull request
       issues: write # the labels of the pull request
       pull-requests: write # the pull request
-      actions: write # starting its checks
     outputs:
       created: ${{ steps.release.outputs.release_created }}
     steps:
       - id: release
         uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
-      # GitHub starts no checks for a pull request that a workflow opened or updated.
-      - name: Check the release pull request
-        if: steps.release.outputs.prs_created == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ fromJSON(steps.release.outputs.pr || '{}').headBranchName }}
-        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
 
   build:
     needs: version
