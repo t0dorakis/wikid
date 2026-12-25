@@ -1,7 +1,7 @@
 # Tests WikiD and builds the static Linux program and the Windows program. npm/build.sh uses it.
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 RUN apt-get update -qq \
-  && apt-get install -y -qq --no-install-recommends curl ca-certificates clang lld llvm musl-dev mingw-w64-x86-64-dev \
+  && apt-get install -y -qq --no-install-recommends curl ca-certificates git clang lld llvm musl-dev mingw-w64-x86-64-dev \
   && ln -s "$(ls /usr/lib/llvm-*/bin/lld-link)" /usr/local/bin/lld-link \
   && rm -rf /var/lib/apt/lists/*
 COPY install-blood.sh /opt/
