@@ -16,7 +16,7 @@ Put your proposal and these questions into one message. Take the default when th
 |---|---|
 | Which page types? | Decisions (ADRs), experiments and runbooks |
 | New wiki or existing folder? | The existing folder if there is one, otherwise `wiki/` |
-| Which header fields, and which are required? | `title`, `type`, `created`, `updated` and `status` |
+| Which header fields, and which are required? | `title`, `type`, `description`, `created`, `updated` and `status` |
 | Which documents outside the wiki count as knowledge? | The ones that exist, such as `README.md` or `GLOSSARY.md` |
 | An event log besides Git? | No, unless events happen outside Git |
 
@@ -44,6 +44,7 @@ The commands below start with `npx @t0dorakis/wikid`. Replace that when the repo
   "fields": {
     "title": { "type": "string", "required": true },
     "type": { "type": "string", "required": true },
+    "description": { "type": "string", "required": true, "maxLength": 200 },
     "created": { "type": "date", "required": true },
     "updated": { "type": "date", "required": true },
     "sources": { "type": "pages" }
@@ -74,7 +75,7 @@ The commands below start with `npx @t0dorakis/wikid`. Replace that when the repo
           "default": "proposed"
         }
       },
-      "requiredSections": ["Problem", "Evidence", "Intervention", "Hypothesis", "Expected outcome", "Measurement", "Learnings"]
+      "requiredSections": ["Result", "Valid for", "Problem", "Change", "Decision rule", "Measurement"]
     },
     "runbook": {
       "folder": "runbooks",
@@ -86,10 +87,11 @@ The commands below start with `npx @t0dorakis/wikid`. Replace that when the repo
           "default": "draft"
         }
       },
-      "requiredSections": ["Symptom", "Diagnosis", "Fix", "Evidence"]
+      "requiredSections": ["Symptom", "Confirm", "Diagnosis", "Fix", "Verify"]
     }
   },
   "log": { "enabled": false, "folder": "log" },
+  "find": { "sentence": "description", "limit": 30 },
   "orient": {
     "sections": [
       { "id": "decisions", "pageType": "decision", "limit": 5 },
@@ -105,10 +107,13 @@ The commands below start with `npx @t0dorakis/wikid`. Replace that when the repo
     "brokenWikilinks": "warn",
     "ambiguousWikilinks": "error",
     "supersededPages": "error",
+    "overduePages": "warn",
     "unconnectedPages": "off"
   }
 }
 ```
+
+`description` is the one sentence that `find` shows for a page, and `npx @t0dorakis/wikid guide` explains how to write it.
 
 `sources` lists the pages that a page builds on, and `related` links pages without a stronger reason. Both are optional in a page, and you can remove them.
 
@@ -126,6 +131,9 @@ A part that you leave out is off. [schema.json](https://raw.githubusercontent.co
 | Add a field to one page type only | The same `fields` inside the page type |
 | Allow only some values | `"values": ["web", "app"]` in the field |
 | Fill in a field for new pages | `"default": "web"` in the field |
+| Limit the length of a text | `"maxLength": 200` in the field |
+| Get a warning when a date has passed | `"dueWhile": ["draft"]` in a date field, with the statuses in which the date counts |
+| Use another field for the sentence in `find`, or show fewer pages | `"find": { "sentence": "summary", "limit": 15 }` |
 | Demand sections | `"requiredSections": ["Context", "Decision"]` in the page type |
 | Write your own first text | `"template": "# {{title}}\n\n..."` in the page type |
 | Work without an index or schema page | Remove `index` or `schema` from `wiki` |
@@ -224,6 +232,7 @@ Every page needs a header between two `---` lines. Take the values from the page
 |---|---|
 | `title` | The first heading, without a number |
 | `type` | The page type of the folder |
+| `description` | You write it. See below |
 | `created` | The date in the page, or `git log --follow --format=%cs -- <file> \| tail -1` |
 | `updated` | The last change of the meaning, or the same as `created` |
 | `status` | The status in the page, translated with your table |
@@ -235,6 +244,7 @@ A header after the conversion:
 ---
 title: "Use SQLite"
 type: decision
+description: "Use SQLite and not Postgres, because every customer runs the program on one machine without a server."
 created: 2025-09-20
 updated: 2025-09-20
 status: accepted
@@ -245,6 +255,9 @@ relations:
 ```
 
 - Name a page by its folder and its file name without `.md`, as in `adr/0001-use-postgres`.
+- Write the sentence of a page after you read the whole page, not from its title. It states the lesson: the rule and its reason, the result of the experiment, or the failure and its repair. For many pages, give each helper a part of them, and check a sample against the pages. Good sentences bring more than any other step here.
+- An experiment that nobody finished has no result. Set it to `inconclusive` and say so in the sentence, or ask who can finish it.
+- Split a runbook that covers several failures, one page for each.
 - Remove the old date and status lines from the text, so that nobody has to keep both.
 - Keep good file names, because other files link to them. For numbered names, leave `datePrefix` out and create new pages with `--slug 0004-use-redis`.
 - Rename headings, or change `requiredSections` to the headings that the pages already have.
@@ -260,7 +273,8 @@ Then change what agents do in every session. They only use the wiki when their s
 
 `wiki/` is the memory of this repository: decisions, experiments and runbooks. Keep lasting knowledge there and not in a private memory.
 
-- Before a design choice, a fix or an experiment, run `npx @t0dorakis/wikid find "<topic>"` and read the lines it names.
+- Before a design choice, a fix or an experiment, run `npx @t0dorakis/wikid find "<two or three words>"` once. It lists up to 30 pages with one sentence each. Read only the pages whose sentence matters for the change, usually one or two, also when it is about a side effect that the request does not mention.
+- A page can be outdated. Check in the code that its reason still holds.
 - Afterwards, record what you decided, measured or repaired in the same change as the code. `npx @t0dorakis/wikid guide` explains how.
 - Run `npx @t0dorakis/wikid lint` after every change in the wiki.
 ```
@@ -269,9 +283,9 @@ You decide where it goes and how it reads:
 
 - Every agent that works here has to load it, and no agent should load it twice. When one file links to another or imports it, change only the original.
 - When there are no instructions yet, create `AGENTS.md`. Most agents read it.
-- Don't send agents to the schema page or the index before a search. `find` already names the page and the lines, and every extra file costs time. The schema page is for writing.
+- Don't send agents to the schema page or the index before a search. `find` already says what each page teaches, and every extra file costs time. The schema page is for writing.
 - Fit the text to the page types, the folder and the command of this repository. Merge it with rules about knowledge or documentation that exist, and remove what contradicts it.
-- Keep it short, because some repositories limit the size of these files. But keep all three rules and the exact `find` command. `guide` holds the details and always matches the installed version.
+- Keep it short, because some repositories limit the size of these files. But keep all four rules and the exact `find` command. `guide` holds the details and always matches the installed version.
 
 The npm package also contains the same text as a skill, in `node_modules/@t0dorakis/wikid/skills/wikid`. Link or copy it only when the repository manages its skills.
 

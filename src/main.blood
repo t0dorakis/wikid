@@ -21,18 +21,20 @@ priv struct Args {
 
 @derive(cli.Command)
 priv enum Command {
-    /// Rank pages for a topic and show the lines that match.
+    /// Rank pages for a topic, with one sentence about each.
     Find {
         @cli.Command(positional: true, help: "Words to look for")
         query: str
-        @cli.Command(help: "Results per page, 1 to 50", default: "8")
-        limit: u64
+        @cli.Command(help: "Most pages to show, 1 to 50 (default: from the configuration, otherwise 30)")
+        limit: Option<u64>
         @cli.Command(help: "Results to skip", default: "0")
         offset: u64
         @cli.Command(long: "type", value_name: "TYPE", help: "Only this page type")
         kind: Option<str>
         @cli.Command(help: "Only this status")
         status: Option<str>
+        @cli.Command(help: "Show the lines that match too")
+        excerpts: bool
     }
     /// Read part of one file.
     Read {
@@ -184,8 +186,9 @@ priv fn run(move a: Args) -> std.json.Value
     }
     let c = wikid.contract.load(config)?
     match move command {
-        .Find { query, limit, offset, kind, status } => {
-            wikid.find.run(c, wikid.find.Options { query, limit, offset, kind, status })?.to_value()
+        .Find { query, limit, offset, kind, status, excerpts } => {
+            let most = limit ?? c.find_limit
+            wikid.find.run(c, wikid.find.Options { query, limit: most, offset, kind, status, excerpts })?.to_value()
         },
         .Read { path, offset, limit } => wikid.read.run(c, path, offset, limit)?.to_value(),
         .Orient => wikid.overview.orient(c),

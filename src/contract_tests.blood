@@ -73,7 +73,7 @@ test "the index links every folder from where it stands" {
 }
 
 /// One change to the configuration that breaks it, and what the message has to say.
-const MISTAKES: [(str, str, str); 44] = [
+const MISTAKES: [(str, str, str); 54] = [
     ("\"version\": 1", "\"version\": 2", "version: must be 1"),
     ("\"root\": \"wiki\"", "\"root\": \"wiki\", \"extra\": 1", "wiki: unknown field \"extra\""),
     ("\"schema\": \"SCHEMA.md\"", "\"schema\": \"../SCHEMA.md\"", "wiki.schema: must be a safe relative POSIX path"),
@@ -118,6 +118,16 @@ const MISTAKES: [(str, str, str); 44] = [
     ("\"includeArtifacts\": true\n  }", "\"includeArtifacts\": true\n  }, \"lint\": { \"unconnectedPages\": { \"warnAfterDays\": -1 } }", "lint.unconnectedPages.warnAfterDays: must be a whole number of days"),
     ("\"includeArtifacts\": true\n  }", "\"includeArtifacts\": true\n  }, \"lint\": { \"unconnectedPages\": { \"errorAfterDays\": \"x\" } }", "lint.unconnectedPages.errorAfterDays: must be a whole number of days"),
     ("\"includeArtifacts\": true\n  }", "\"includeArtifacts\": true\n  }, \"lint\": { \"unconnectedPages\": { \"days\": 1 } }", "lint.unconnectedPages: unknown field \"days\""),
+    ("\"title\": { ", "\"title\": { \"maxLength\": 0, ", "fields.title.maxLength: must be a whole number above 0"),
+    ("\"title\": { ", "\"title\": { \"maxLength\": \"9\", ", "fields.title.maxLength: must be a whole number above 0"),
+    ("\"created\": { ", "\"created\": { \"maxLength\": 9, ", "fields.created.maxLength: belongs to a field of type string"),
+    ("\"title\": { ", "\"title\": { \"dueWhile\": [\"open\"], ", "fields.title.dueWhile: belongs to a field of type date"),
+    ("\"created\": { ", "\"created\": { \"dueWhile\": [\"\"], ", "fields.created.dueWhile.0: must be a status"),
+    ("\"orient\": {", "\"find\": { \"limit\": 0 }, \"orient\": {", "find.limit: must be a whole number from 1 to 50"),
+    ("\"orient\": {", "\"find\": { \"limit\": \"9\" }, \"orient\": {", "find.limit: must be a whole number from 1 to 50"),
+    ("\"orient\": {", "\"find\": { \"limit\": 51 }, \"orient\": {", "find.limit: must be a whole number from 1 to 50"),
+    ("\"orient\": {", "\"find\": { \"sentence\": \"\" }, \"orient\": {", "find.sentence: must be a non-empty string"),
+    ("\"orient\": {", "\"find\": { \"excerpts\": true }, \"orient\": {", "find: unknown field \"excerpts\""),
 ]
 
 /// Why the configuration `text` is refused, or nothing.
@@ -129,12 +139,14 @@ priv fn refusal(text: str) -> str needs { std.sys.Fs } {
 }
 
 test "every mistake in the configuration is named, alone and next to every other" {
-    for picks in wikid.proof.every([44, 44]) {
+    for picks in wikid.proof.every([54, 54]) {
         if picks[0] > picks[1] { continue }
         let (first, second) = (MISTAKES[picks[0]], MISTAKES[picks[1]])
         let text = wikid.repo.config().replace(first.0, first.1)
         // Two changes to the same place can't stand together, and a new name shows in later messages.
         if picks[0] == 5 && (picks[1] == 6 || picks[1] == 7) || picks[0] >= 38 && picks[0] != picks[1] { continue }
+        // A field of an unknown type can't have a length either.
+        if picks[0] == 25 && (picks[1] == 44 || picks[1] == 45) { continue }
         if picks[0] != picks[1] && !text.contains(second.0) { continue }
         if picks[0] != picks[1] { text = text.replace(second.0, second.1) }
         provide { std.sys.MemFs } {
@@ -233,6 +245,19 @@ test "a part that the configuration leaves out is off" {
     }
 }
 
+test "the search has a sentence and a limit, with or without a word about them" {
+    let cases: [(str, str, u64); 5] = [
+        ("", "description", 30), ("\"find\": {}, ", "description", 30), ("\"find\": { \"sentence\": \"tldr\" }, ", "tldr", 30),
+        ("\"find\": { \"limit\": 1 }, ", "description", 1), ("\"find\": { \"limit\": 50, \"sentence\": \"x\" }, ", "x", 50),
+    ]
+    for (part, sentence, limit) in cases {
+        provide { std.sys.MemFs } {
+            let c = parse(wikid.repo.config().replace("\"orient\": {", "$part\"orient\": {"), "/repo/w.json")?
+            assert c.sentence == sentence && c.find_limit == limit
+        }
+    }
+}
+
 test "a type adds fields to the shared ones and replaces those with the same name" {
     provide { std.sys.MemFs } {
         let shared = "{ \"a\": { \"type\": \"string\" }, \"b\": { \"type\": \"number\", \"values\": [1, 2] } }"
@@ -254,7 +279,7 @@ test "a field accepts exactly the texts of its kind" {
         (FieldKind.Text, "11111111"), (FieldKind.List, "11111111"), (FieldKind.Pages, "11111111"),
         (FieldKind.Boolean, "01100000"), (FieldKind.Number, "00001100"), (FieldKind.Date, "00000010"),
     ] {
-        let f = Field { name: "f", kind, required: false, values: [], default: .None }
+        let f = Field { name: "f", kind, required: false, values: [], default: .None, max_length: .None, due_while: [] }
         let got = ""
         for i in 1..9 { got.push(if f.accepts(texts[i]) { "1" } else { "0" }) }
         assert got == want && !f.accepts("")
@@ -269,15 +294,15 @@ test "a field name is a letter with letters, digits, hyphens and underscores beh
 }
 
 test "every check has a level, and the ages can be left out" {
-    let keys: [str; 7] = ["rootPages", "unmappedFolders", "duplicateNames", "brokenReferences", "brokenWikilinks", "ambiguousWikilinks", "supersededPages"]
-    for picks in wikid.proof.every([7, 4]) {
+    let keys: [str; 8] = ["rootPages", "unmappedFolders", "duplicateNames", "brokenReferences", "brokenWikilinks", "ambiguousWikilinks", "supersededPages", "overduePages"]
+    for picks in wikid.proof.every([8, 4]) {
         provide { std.sys.MemFs } {
             let level = ["", "off", "warn", "error"][picks[1]]
             let part = if picks[1] == 0 { "" } else { ", \"lint\": { \"${keys[picks[0]]}\": \"$level\" }" }
             let k = parse(wikid.repo.config().replace("\"version\": 1", "\"version\": 1$part"), "/repo/w.json")?.checks
-            let all = [k.root_pages, k.unmapped_folders, k.duplicate_names, k.broken_references, k.broken_wikilinks, k.ambiguous_wikilinks, k.superseded_pages]
-            for i in 0..7 {
-                let usual = if i == 4 { "warn" } else { "error" }
+            let all = [k.root_pages, k.unmapped_folders, k.duplicate_names, k.broken_references, k.broken_wikilinks, k.ambiguous_wikilinks, k.superseded_pages, k.overdue_pages]
+            for i in 0..8 {
+                let usual = if i == 4 || i == 7 { "warn" } else { "error" }
                 let got = match all[i] { .Off => "off", .Warn => "warn", .Error => "error" }
                 wikid.proof.check(got == if i == picks[0] && picks[1] > 0 { level } else { usual }, picks)
             }
@@ -414,10 +439,11 @@ test "schema.json names the same keys, kinds and defaults as the program" {
     let ages = follow(schema, "properties lint properties unconnectedPages oneOf").at(1) ?? .Null
     let kinds: Vec<str> = []
     for (name, _) in FIELD_KINDS { kinds.push(name.clone()) }
-    let part: [(std.json.Value, Vec<str>); 11] = [
+    let part: [(std.json.Value, Vec<str>); 12] = [
         (schema.clone(), CONFIG_KEYS.to_vec()), (follow(schema, "properties wiki"), WIKI_KEYS.to_vec()),
         (follow(schema, "properties log"), LOG_KEYS.to_vec()), (follow(schema, "properties log properties vocabulary"), VOCABULARY_KEYS.to_vec()),
         (follow(schema, "properties artifacts"), ARTIFACT_KEYS.to_vec()), (follow(schema, "properties orient"), ORIENT_KEYS.to_vec()),
+        (follow(schema, "properties find"), FIND_KEYS.to_vec()),
         (follow(schema, "properties orient properties sections items"), SECTION_KEYS.to_vec()), (follow(schema, "properties lint"), LINT_KEYS.to_vec()),
         (ages, AGE_KEYS.to_vec()), (follow(schema, "definitions field"), FIELD_KEYS.to_vec()), (follow(schema, "definitions pageType"), TYPE_KEYS.to_vec()),
     ]

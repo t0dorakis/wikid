@@ -4,22 +4,24 @@ namespace wikid.contract
 pub const CONFIG_NAME: str = "wikid.config.json"
 
 // What each part of the configuration can hold. `schema.json` says the same.
-const CONFIG_KEYS: [str; 12] = [
+const CONFIG_KEYS: [str; 13] = [
     "$$schema", "version", "command", "wiki", "documents", "fields",
-    "relations", "pageTypes", "log", "artifacts", "orient", "lint",
+    "relations", "pageTypes", "log", "artifacts", "find", "orient", "lint",
 ]
 const WIKI_KEYS: [str; 3] = ["root", "schema", "index"]
 const ARTIFACT_KEYS: [str; 2] = ["threads", "visualizations"]
+const FIND_KEYS: [str; 2] = ["sentence", "limit"]
 const ORIENT_KEYS: [str; 2] = ["sections", "includeArtifacts"]
-const FIELD_KEYS: [str; 4] = ["type", "required", "values", "default"]
+const FIELD_KEYS: [str; 6] = ["type", "required", "values", "default", "maxLength", "dueWhile"]
 const TYPE_KEYS: [str; 5] = ["folder", "datePrefix", "fields", "requiredSections", "template"]
 const LOG_KEYS: [str; 3] = ["enabled", "folder", "vocabulary"]
 const VOCABULARY_KEYS: [str; 2] = ["@context", "@type"]
 const SECTION_KEYS: [str; 3] = ["id", "pageType", "limit"]
 const AGE_KEYS: [str; 2] = ["warnAfterDays", "errorAfterDays"]
-const LINT_KEYS: [str; 8] = [
+const LINT_KEYS: [str; 9] = [
     "rootPages", "unmappedFolders", "duplicateNames", "brokenReferences",
-    "brokenWikilinks", "ambiguousWikilinks", "supersededPages", "unconnectedPages",
+    "brokenWikilinks", "ambiguousWikilinks", "supersededPages", "overduePages",
+    "unconnectedPages",
 ]
 
 /// What a header field holds.
@@ -41,6 +43,10 @@ pub struct Field {
     pub values: Vec<str>
     /// What `new` writes when nobody gives a value.
     pub default: Option<std.json.Value>
+    /// The most characters a text can have.
+    pub max_length: Option<u64>
+    /// The statuses in which this date is a deadline.
+    pub due_while: Vec<str>
 }
 
 /// One kind of page and the folder that holds it.
@@ -82,6 +88,7 @@ pub struct Checks {
     pub broken_wikilinks: Level
     pub ambiguous_wikilinks: Level
     pub superseded_pages: Level
+    pub overdue_pages: Level
     /// The age in days from which a page without any link is a warning, and an error.
     pub warn_after: Option<u64>
     pub error_after: Option<u64>
@@ -104,6 +111,10 @@ pub struct Contract {
     pub chronology: Option<Chronology>
     pub threads: Option<Place>
     pub visualizations: Option<Place>
+    /// The field that says in one sentence what a page teaches.
+    pub sentence: str
+    /// How many results `find` shows when nobody gives a limit.
+    pub find_limit: u64
     pub sections: Vec<Section>
     pub include_artifacts: bool
     pub checks: Checks
@@ -394,6 +405,7 @@ priv fn read_contract(mut r: Reader, v: std.json.Value, root: str) -> Contract {
     let page_types = read_page_types(mut r, v, fields)
     let chronology = read_chronology(mut r, v)
     let artifacts = r.part(v, "artifacts", ARTIFACT_KEYS)
+    let find = r.part(v, "find", FIND_KEYS)
     let orient = r.part(v, "orient", ORIENT_KEYS)
     let sections = read_sections(mut r, orient, page_types)
     let threads = r.maybe_path(artifacts, "artifacts", "threads")
@@ -413,10 +425,19 @@ priv fn read_contract(mut r: Reader, v: std.json.Value, root: str) -> Contract {
         chronology,
         threads,
         visualizations,
+        sentence: if find.get_view("sentence").is_some() { r.text(find, "find", "sentence") } else { "description" },
+        find_limit: read_find_limit(mut r, find),
         sections,
         include_artifacts: r.flag(orient, "orient", "includeArtifacts", true) && has_artifacts,
         checks: read_checks(mut r, v),
     }
+}
+
+priv fn read_find_limit(mut r: Reader, find: std.json.Value) -> u64 {
+    let .Some(found) = find.get_view("limit") else { return 30 }
+    let limit = found.as_u64() ?? 0
+    if limit < 1 || limit > wikid.find.MAX_LIMIT { r.add("find.limit", "must be a whole number from 1 to ${wikid.find.MAX_LIMIT}") }
+    limit
 }
 
 /// `shared` with the fields of `v` on top. A field with a known name replaces the shared one.
@@ -461,7 +482,22 @@ priv fn read_field(mut r: Reader, v: std.json.Value, at: str, name: str) -> Fiel
         if kind is .Some(one) { if !fits(one, found, values) { r.add("$at.default", "must be an allowed value of type $wanted") } }
         default = .Some(found.to_owned())
     }
-    Field { name: name.clone(), kind: kind ?? .Text, required: r.flag(v, at, "required", false), values, default }
+    let max_length: Option<u64> = .None
+    if v.get_view("maxLength") is .Some(found) {
+        max_length = found.as_u64()
+        if (max_length ?? 0) == 0 { r.add("$at.maxLength", "must be a whole number above 0") }
+        if wanted != "string" { r.add("$at.maxLength", "belongs to a field of type string") }
+    }
+    let due_while: Vec<str> = []
+    for item in r.list(v, at, "dueWhile") {
+        let status = item.as_str() ?? ""
+        if status.is_empty() { r.add("$at.dueWhile.${due_while.len()}", "must be a status") }
+        due_while.push(status)
+    }
+    if !due_while.is_empty() && wanted != "date" { r.add("$at.dueWhile", "belongs to a field of type date") }
+    Field {
+        name: name.clone(), kind: kind ?? .Text, required: r.flag(v, at, "required", false), values, default, max_length, due_while,
+    }
 }
 
 priv fn is_field_name(s: str) -> bool {
@@ -488,8 +524,11 @@ priv fn holds(kind: FieldKind, text: str) -> bool {
 
 /// Whether the configuration allows `text` as the value of `f`, or as one element of it.
 pub fn Field.accepts(f: Field, text: str) -> bool {
-    holds(f.kind, text) && (f.values.is_empty() || f.values.contains(text))
+    holds(f.kind, text) && (f.values.is_empty() || f.values.contains(text)) && !f.is_too_long(text)
 }
+
+/// Whether `text` has more characters than `f` allows.
+pub fn Field.is_too_long(f: Field, text: str) -> bool { f.max_length is .Some(most) && wikid.unicode.units(text) > most }
 
 /// Whether `f` holds several values.
 pub fn Field.is_list(f: Field) -> bool { f.kind is .List | .Pages }
@@ -631,6 +670,7 @@ priv fn read_checks(mut r: Reader, config: std.json.Value) -> Checks {
         broken_wikilinks: r.level(v, "brokenWikilinks", .Warn),
         ambiguous_wikilinks: r.level(v, "ambiguousWikilinks", .Error),
         superseded_pages: r.level(v, "supersededPages", .Error),
+        overdue_pages: r.level(v, "overduePages", .Warn),
         warn_after,
         error_after,
     }

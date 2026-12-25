@@ -76,6 +76,20 @@
         "visualizations": { "$ref": "#/definitions/path", "description": "HTML pages." }
       }
     },
+    "find": {
+      "description": "What find shows.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sentence": {
+          "type": "string",
+          "minLength": 1,
+          "default": "description",
+          "description": "The header field that says in one sentence what a page teaches. A page without it shows its title."
+        },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 30, "description": "The most pages when nobody gives --limit." }
+      }
+    },
     "orient": {
       "description": "What orient shows besides the documents.",
       "type": "object",
@@ -109,6 +123,7 @@
         "brokenWikilinks": { "$ref": "#/definitions/level", "default": "warn", "description": "[[name]] without such a page." },
         "ambiguousWikilinks": { "$ref": "#/definitions/level", "default": "error", "description": "[[name]] that fits several pages." },
         "supersededPages": { "$ref": "#/definitions/level", "default": "error", "description": "A page that another one supersedes, while its status is not superseded." },
+        "overduePages": { "$ref": "#/definitions/level", "default": "warn", "description": "A page whose date with dueWhile has passed. With error, a check can fail because time passed and not because somebody changed something." },
         "unconnectedPages": {
           "description": "Pages without any link to or from another page, by the days since their last update. A relation, a field of type pages, [[name]] and a Markdown link count as links.",
           "default": "off",
@@ -151,7 +166,13 @@
         },
         "required": { "type": "boolean", "default": false },
         "values": { "type": "array", "description": "The only allowed values." },
-        "default": { "description": "What new writes when nobody gives a value." }
+        "default": { "description": "What new writes when nobody gives a value." },
+        "maxLength": { "type": "integer", "minimum": 1, "description": "The most characters of a field of type string." },
+        "dueWhile": {
+          "description": "Statuses in which this date is a deadline. After that day, lint reports the page as overdue. Only for a field of type date.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
       }
     },
     "pageType": {

@@ -140,6 +140,7 @@ const KINDS_CONFIG: str = """
     "owner": { "type": "string", "required": true },
     "state": { "type": "string", "values": ["new", "done"], "default": "new" },
     "done": { "type": "boolean" },
+    "short": { "type": "string", "maxLength": 3 },
     "cost": { "type": "number", "default": 1.5 },
     "due": { "type": "date" },
     "tags": { "type": "list", "default": ["a", "b: c"] },
@@ -174,8 +175,8 @@ test "a value that the fields don't allow is refused" {
         ("", "a note needs the field owner: add --set owner=VALUE"), ("owner", "--set must be name=value; got \"owner\""),
         ("=a", "--set must be name=value; got \"=a\""), ("owner=", "owner can't be \"\""), ("owner=a owner=b", "owner takes one value"),
         ("owner=a state=old", "state can't be \"old\" (allowed: new, done)"), ("owner=a done=yes", "done can't be \"yes\""),
-        ("owner=a cost=much", "cost can't be \"much\""), ("owner=a due=soon", "due can't be \"soon\""), ("owner=a teams=ios", "teams can't be \"ios\" (allowed: web, app)"),
-        ("owner=a color=red", "a note has no field \"color\" (fields: owner, state, done, cost, due, tags, teams, parts)"),
+        ("owner=a cost=much", "cost can't be \"much\""), ("owner=a due=soon", "due can't be \"soon\""), ("owner=a short=long", "short can't be \"long\" (at most 3 characters)"), ("owner=a teams=ios", "teams can't be \"ios\" (allowed: web, app)"),
+        ("owner=a color=red", "a note has no field \"color\" (fields: owner, state, done, short, cost, due, tags, teams, parts)"),
         ("title=a", "use --title instead of --set title"), ("type=a", "use --type instead of --set type"),
         ("created=a", "use --date instead of --set created"), ("updated=a", "use --date instead of --set updated"),
     ] {

@@ -42,12 +42,12 @@ From then on, every session knows the wiki. `wikid guide` prints the details, so
 You can add specs, plans, research or any other type. The guide has [examples to copy](skills/wikid/references/setup.md#more-page-types).
 
 <div align="center">
-<img src="https://raw.githubusercontent.com/t0dorakis/wikid/main/assets/demo.svg" width="780" alt="wikid find prints the best page, its type and status, and the lines that match">
+<img src="https://raw.githubusercontent.com/t0dorakis/wikid/main/assets/demo.svg" width="780" alt="wikid find lists pages with their status, their date and one sentence that says what each one teaches">
 </div>
 
-Every search result names the file and the lines to read next, so an agent doesn't load whole files to find one sentence. The answers are YAML or JSON.
+**A search is a list of lessons.** Every page carries one sentence with its lesson, and `find` shows up to 30 of them. An agent reads the list, picks the one or two pages that matter, and skips the rest. `lint` checks that the sentence exists. The answers are YAML or JSON.
 
-**Old knowledge doesn't mislead.** Every page has a status. When a new decision replaces an old one, `lint` demands that the old page says `superseded`.
+**Old knowledge doesn't mislead.** Every page has a status. When a new decision replaces an old one, `lint` demands that the old page says `superseded`. An experiment shows its latest result first, also when it runs for years.
 
 **This repository uses it too.** [`wiki/`](wiki) holds the decisions, experiments and runbooks of WikiD, and every commit lints them.
 
@@ -63,6 +63,7 @@ Every search result names the file and the lines to read next, so an agent doesn
   "documents": ["README.md", "GLOSSARY.md"],       // files outside the wiki
   "fields": {                                       // the header of every page
     "title": { "type": "string", "required": true },
+    "description": { "type": "string", "required": true, "maxLength": 200 },
     "team": { "type": "string", "values": ["web", "app"] }
   },
   "relations": ["supersedes", "related"],
@@ -70,7 +71,7 @@ Every search result names the file and the lines to read next, so an agent doesn
     "runbook": {
       "folder": "runbooks",
       "fields": { "reviewed": { "type": "date", "required": true } }, // only for runbooks
-      "requiredSections": ["Symptom", "Diagnosis", "Fix", "Evidence"]
+      "requiredSections": ["Symptom", "Confirm", "Diagnosis", "Fix", "Verify"]
     }
   },
   "log": { "enabled": false },                     // an event log, on or off
@@ -85,11 +86,12 @@ Every search result names the file and the lines to read next, so an agent doesn
 | `command` | How WikiD is called here, such as `pnpm exec wikid` |
 | `wiki` | The folder, and whether there is an index and a schema page |
 | `documents` | Which files outside the wiki count as knowledge |
-| `fields` | Which header fields exist, their type, their allowed values, their default, and whether they are required |
+| `fields` | Which header fields exist, their type, their allowed values, their default, their greatest length, and whether they are required |
 | `relations` | Which typed links a page can declare |
 | `pageTypes` | Which kinds of pages exist, with their folder, their own fields, required sections and a template |
 | `log` | Whether there is an event log, and where |
 | `artifacts` | Whether search covers working material and HTML pages |
+| `find` | Which header field holds the sentence, and how many pages a search shows |
 | `orient` | What an agent sees first |
 | `lint` | Whether each check is `off`, a `warn` or an `error` |
 
@@ -99,12 +101,12 @@ Every search result names the file and the lines to read next, so an agent doesn
 
 | Command | What it does |
 |---|---|
-| `wikid find "cache rules"` | Ranks pages and shows the lines that match |
+| `wikid find "cache rules"` | Lists the best pages with one sentence about each |
 | `wikid read wiki/runbooks/deploy-fails.md` | Reads part of one file |
 | `wikid orient` | Shows key documents, new pages and recent artifacts |
 | `wikid catalog --type decision` | Lists pages by type, status, source or relation |
 | `wikid lint` | Checks pages, links, the event log and the index |
-| `wikid new --type runbook --title "Deploy fails"` | Creates a page that passes `lint` |
+| `wikid new --type runbook --title "Deploy fails" --set description="..."` | Creates a page that passes `lint` |
 | `wikid log new --kind research --summary "Tested X"` | Records an event |
 | `wikid log list` | Lists events, newest first |
 | `wikid init` | Starts a wiki, or adds its missing files |
@@ -119,6 +121,8 @@ Exit codes: 0 is success, 64 is bad input or a bad configuration, 73 means that 
 
 `find` splits your query into words and ranks every page that holds at least one of them. Pages that hold more of your words tend to rank higher. A word of three or more letters also matches longer words that start with it, so `deploy` finds `deployment`. An exact title or file name always comes first.
 
+Each result shows the `description` of the page. A page without one shows its first paragraph or its title. Add `--excerpts` to see the lines that match.
+
 `find` also covers the folders in `artifacts`. A picture or another binary file is found through a text file with the same name, or through a manifest that names it.
 
 WikiD doesn't stem words, correct typing errors or search by meaning.
@@ -128,7 +132,8 @@ WikiD doesn't stem words, correct typing errors or search by meaning.
 ```sh
 npm install --save-dev @t0dorakis/wikid
 npx @t0dorakis/wikid init
-npx @t0dorakis/wikid new --type decision --title "Use Postgres for jobs"
+npx @t0dorakis/wikid new --type decision --title "Use Postgres for jobs" \
+  --set description="Keep jobs in Postgres, because a second store for them went out of sync."
 npx @t0dorakis/wikid find "postgres jobs"
 ```
 

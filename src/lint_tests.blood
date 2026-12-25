@@ -196,13 +196,14 @@ test "a field with a list of values holds no other" {
 }
 
 test "every check reports at the level that the configuration gives it" {
-    let keys: [str; 7] = ["rootPages", "unmappedFolders", "duplicateNames", "brokenReferences", "brokenWikilinks", "ambiguousWikilinks", "supersededPages"]
+    let keys: [str; 8] = ["rootPages", "unmappedFolders", "duplicateNames", "brokenReferences", "brokenWikilinks", "ambiguousWikilinks", "supersededPages", "overduePages"]
     let page = wikid.repo.page("concept", "A")
-    for picks in wikid.proof.every([7, 3]) {
+    for picks in wikid.proof.every([8, 3]) {
         provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
             let _ = start()?
             let level = ["off", "warn", "error"][picks[1]]
-            wikid.repo.put("wikid.config.json", wikid.repo.config().replace("\"version\": 1", "\"version\": 1, \"lint\": { \"${keys[picks[0]]}\": \"$level\" }"))?
+            wikid.repo.put("wikid.config.json", wikid.repo.config().replace("\"version\": 1", "\"version\": 1, \"lint\": { \"${keys[picks[0]]}\": \"$level\" }")
+                .replace("\"updated\": { \"type\": \"date\"", "\"ends\": { \"type\": \"date\", \"dueWhile\": [\"active\"] }, \"updated\": { \"type\": \"date\""))?
             wikid.repo.put("wiki/guides/z.md", wikid.repo.page("guide", "Z"))?
             // One page for each check, which breaks only its rule. A clash of names needs a second one.
             let found = match picks[0] {
@@ -231,6 +232,10 @@ test "every check reports at the level that the configuration gives it" {
                     wikid.repo.put("wiki/concepts/a.md", "$page\n[[z]]\n")?
                     "concepts/a.md: ambiguous wikilink"
                 },
+                7 => {
+                    wikid.repo.put("wiki/concepts/a.md", page.replace("relations:\n", "ends: 1969-12-31\nrelations:\n"))?
+                    "concepts/a.md: ends was 1 day(s) ago"
+                },
                 _ => {
                     wikid.repo.put("wiki/concepts/a.md", page.replace("relations:\n", "relations:\n  supersedes: [guides/z]\n"))?
                     "guides/z.md: concepts/a.md supersedes this page, so its status must be superseded"
@@ -240,6 +245,38 @@ test "every check reports at the level that the configuration gives it" {
             let mark = ["", "W ", "E "][picks[1]]
             wikid.proof.expect(got.contains(found) == (picks[1] > 0) && got.contains("$mark$found") == (picks[1] > 0), "$picks: $got")
             assert got.split("\n").len() == 1 + if picks[1] > 0 { 1 } else { 0 } + if picks[0] == 5 { 1 } else { 0 }
+        }
+    }
+}
+
+test "a deadline counts after its day and only in the named statuses" {
+    let days: [str; 5] = ["", "ends: 1969-12-30\n", "ends: 1969-12-31\n", "ends: 1970-01-01\n", "ends: 1970-01-02\n"]
+    for picks in wikid.proof.every([5, 4, 2]) {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+            let status = ["open", "running", "done", ""][picks[1]]
+            let due = if picks[2] == 1 { ", \"dueWhile\": [\"open\", \"running\"]" } else { "" }
+            // The first date with a deadline is still ahead, and must not hide the second one.
+            let fields = "{ \"next\": { \"type\": \"date\"$due }, \"ends\": { \"type\": \"date\"$due }, \"other\": { \"type\": \"date\" } }"
+            wikid.repo.put("wikid.config.json", "{ \"version\": 1, \"wiki\": { \"root\": \"wiki\" }, \"pageTypes\": { \"note\": { \"folder\": \"notes\", \"fields\": $fields } } }")?
+            wikid.repo.put("wiki/notes/a.md", "---\nother: 1969-01-01\nnext: 1970-06-01\nstatus: $status\n${days[picks[0]]}---\n# A\n")?
+            let ages: [u64; 5] = [0, 2, 1, 0, 0]
+            let late = ages[picks[0]]
+            let want = if late == 0 || picks[1] > 1 || picks[2] == 0 { "" } else {
+                "W notes/a.md: ends was $late day(s) ago and the status is still $status; write down the result, or set a new date\n"
+            }
+            wikid.proof.check(report(wikid.contract.load(.Some(wikid.repo.CONFIG))?) == want, picks)
+        }
+    }
+}
+
+test "a text is too long from one character above the limit" {
+    for most in 1..5 {
+        for n in 1..7 {
+            provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+                let got = verdict("{ \"type\": \"string\", \"maxLength\": $most }", "f: ${"ä".repeat(n)}")?
+                let want = if n <= most { "" } else { "f has $n characters, and at most $most are allowed" }
+                wikid.proof.expect(got == want, "$n of $most: $got")
+            }
         }
     }
 }
@@ -335,7 +372,7 @@ test "wikilinks are lowercase paths between double brackets" {
 
 test "a paragraph without a link doesn't hide the next one" {
     wikid.proof.lists(4, 5) { picks =>
-        let p = Page { path: "", slug: "", tail: "", findings: [], references: [], wikilinks: [], links: [], status: "", day: .None }
+        let p = Page { path: "", slug: "", tail: "", findings: [], references: [], wikilinks: [], links: [], status: "", day: .None, deadlines: [] }
         read_links(wikid.proof.spell(["plain\n\n", "[[a]]\n\n", "# T\n\n", "```\n[[b]]\n```\n\n"], picks), mut p)
         let want: u64 = 0
         for i in picks { if i == 1 { want += 1 } }
@@ -350,7 +387,7 @@ test "links are read from prose only" {
         ("`[x](y.md)`", "", ""), ("[a [b](c.md)", "", "c.md"), ("no brackets", "", ""), ("Plain.\n\n[[a]]", "a", ""),
     ]
     for (text, wikilinks, links) in texts {
-        let p = Page { path: "", slug: "", tail: "", findings: [], references: [], wikilinks: [], links: [], status: "", day: .None }
+        let p = Page { path: "", slug: "", tail: "", findings: [], references: [], wikilinks: [], links: [], status: "", day: .None, deadlines: [] }
         read_links(text, mut p)
         let holds = std.text.join(p.wikilinks, " ") == wikilinks && std.text.join(p.links, " ") == links
         wikid.proof.expect(holds, "$text: ${p.wikilinks} ${p.links}")

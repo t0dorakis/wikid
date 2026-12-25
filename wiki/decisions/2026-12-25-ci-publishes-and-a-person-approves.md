@@ -1,6 +1,7 @@
 ---
 title: "CI publishes and a person approves"
 type: decision
+description: "Only CI hands packages to npm and a person approves them there, because a stolen token or a laptop build could publish anything."
 created: 2026-12-25
 updated: 2026-12-25
 status: accepted

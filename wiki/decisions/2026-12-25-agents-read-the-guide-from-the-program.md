@@ -1,6 +1,7 @@
 ---
 title: "Agents read the guide from the program"
 type: decision
+description: "The program prints its own guide and init never edits agent instructions, because skills get missed and repositories link those files in too many ways."
 created: 2026-12-25
 updated: 2026-12-25
 status: accepted

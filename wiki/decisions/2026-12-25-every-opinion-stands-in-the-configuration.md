@@ -1,6 +1,7 @@
 ---
 title: "Every opinion stands in the configuration"
 type: decision
+description: "Put every rule about pages into the configuration and not into the program, because fixed fields and types locked other repositories out."
 created: 2026-12-25
 updated: 2026-12-25
 status: accepted
