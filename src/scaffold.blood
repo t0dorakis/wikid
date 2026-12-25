@@ -6,14 +6,12 @@ const ATTRIBUTES: str = ".gitattributes"
 /// The heading of an index page that nobody named.
 pub const TITLE: str = "Knowledge Wiki"
 
-/// Explains to a person or an agent how to fit a new wiki to its repository.
-const GUIDE: str = "https://raw.githubusercontent.com/t0dorakis/wikid/main/skills/wikid/references/setup.md"
-
 /// The configuration a repository starts with when it has none.
 pub const STARTER_CONFIG: str = """
 {
   "$$schema": "https://raw.githubusercontent.com/t0dorakis/wikid/main/schema.json",
   "version": 1,
+  "command": "npx @t0dorakis/wikid",
   "wiki": { "root": "wiki", "schema": "SCHEMA.md", "index": "index.md" },
   "documents": [],
   "fields": {
@@ -121,7 +119,7 @@ pub fn run(config: Option<str>, title: Option<str>, dry_run: bool) -> std.json.V
     o.push("path", .Str(wiki))
     o.push("files", wikid.output.strings(paths))
     o.push("written", .Bool(!dry_run))
-    o.push("guide", .Str(GUIDE.clone()))
+    o.push("next", .Str("${c.command} guide setup"))
     o.finish()
 }
 

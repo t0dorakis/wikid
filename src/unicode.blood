@@ -34,16 +34,11 @@ priv fn in_ranges(table: [u32], c: u32) -> bool {
     false
 }
 
-/// Whether an ASCII byte splits words: a line break, a space or punctuation.
+/// Whether an ASCII byte splits words: everything but letters and digits.
+///
+/// Signs count too, because Markdown puts names into backticks: `mintToken` is one word.
 @inline
-pub fn is_ascii_separator(b: u8) -> bool {
-    if b == '\n' || b == '\r' || b == ' ' { return true }
-    if b < '!' || b > '}' { return false }
-    match b {
-        '$' | '+' | '<' | '=' | '>' | '^' | '`' | '|' => false,
-        _ => !std.text.is_ascii_alnum(b) && b != '~',
-    }
-}
+pub fn is_ascii_separator(b: u8) -> bool { b < 0x80 && !std.text.is_ascii_alnum(b) }
 
 /// Whether `c` splits words.
 pub fn is_separator(c: u32) -> bool {

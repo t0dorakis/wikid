@@ -28,7 +28,7 @@ test "init writes exactly the files it lists, and a dry run writes none" {
             let files: Vec<str> = ["wiki/index.md", "wiki/SCHEMA.md"]
             for f in folders { if has_log || f != "log" { files.push("wiki/$f/.gitkeep") } }
             if has_log && picks[0] < 3 { files.push(".gitattributes") }
-            let start = "{\"dryRun\":$is_dry,\"path\":\"wiki\",\"files\":${wikid.output.strings(files).encode()},\"written\":${!is_dry},\"guide\":\"$GUIDE\"}"
+            let start = "{\"dryRun\":$is_dry,\"path\":\"wiki\",\"files\":${wikid.output.strings(files).encode()},\"written\":${!is_dry},\"next\":\"wikid --config /repo/wikid.config.json guide setup\"}"
             wikid.proof.check(v.encode() == start, picks)
             if is_dry {
                 assert snapshot() == before
@@ -100,7 +100,7 @@ test "init writes no index and no schema page that nobody configured" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         wikid.repo.put("wikid.config.json", "{ \"version\": 1, \"wiki\": { \"root\": \"docs\" }, \"pageTypes\": { \"note\": { \"folder\": \"notes\" } } }")?
         let v = run(.Some(wikid.repo.CONFIG), .None, false)?
-        assert v.encode() == "{\"dryRun\":false,\"path\":\"docs\",\"files\":[\"docs/notes/.gitkeep\"],\"written\":true,\"guide\":\"$GUIDE\"}"
+        assert v.encode() == "{\"dryRun\":false,\"path\":\"docs\",\"files\":[\"docs/notes/.gitkeep\"],\"written\":true,\"next\":\"wikid --config /repo/wikid.config.json guide setup\"}"
         let r = wikid.lint.run(wikid.contract.load(.Some(wikid.repo.CONFIG))?)
         assert r.findings.is_empty()
     }

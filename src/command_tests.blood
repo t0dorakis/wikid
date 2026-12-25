@@ -112,6 +112,23 @@ test "every wrong command line is a usage error in the wanted format" {
     }
 }
 
+test "the guide needs no configuration and is the same text as the skill" {
+    let (skill, setup) = provide { std.sys.Host } {
+        (std.sys.Fs.read_text("skills/wikid/SKILL.md")?, std.sys.Fs.read_text("skills/wikid/references/setup.md")?)
+    }
+    assert skill.starts_with("---\nname: wikid\n") && skill.ends_with("\n---\n\n${wikid.guide.USE}") && wikid.guide.USE.starts_with("# ")
+    assert setup == wikid.guide.SETUP
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Process.Test, std.tasks.PoolTasks } {
+        for (line, want) in [("guide", wikid.guide.USE), ("guide use", wikid.guide.USE), ("guide setup", wikid.guide.SETUP)] {
+            assert answer(line.split(" ")) == (want.clone(), 0)
+            let (v, code) = ask(line.split(" "))
+            assert code == 0 && v.get("guide")? == .Str(want.clone())
+        }
+        let (_, code) = ask(["guide", "nope"])
+        assert code == 64
+    }
+}
+
 test "help and version need no configuration" {
     for line in ["--help", "find --help", "log new --help", "--version"] {
         provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Process.Test, std.tasks.PoolTasks } {

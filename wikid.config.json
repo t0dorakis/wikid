@@ -1,6 +1,7 @@
 {
   "$schema": "./schema.json",
   "version": 1,
+  "command": "blood run . --",
   "wiki": { "root": "wiki", "schema": "SCHEMA.md", "index": "index.md" },
   "documents": ["README.md", "AGENTS.md", "skills/wikid/SKILL.md", "skills/wikid/references/setup.md"],
   "fields": {

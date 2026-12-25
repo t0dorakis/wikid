@@ -4,9 +4,9 @@ namespace wikid.contract
 pub const CONFIG_NAME: str = "wikid.config.json"
 
 // What each part of the configuration can hold. `schema.json` says the same.
-const CONFIG_KEYS: [str; 11] = [
-    "$$schema", "version", "wiki", "documents", "fields", "relations",
-    "pageTypes", "log", "artifacts", "orient", "lint",
+const CONFIG_KEYS: [str; 12] = [
+    "$$schema", "version", "command", "wiki", "documents", "fields",
+    "relations", "pageTypes", "log", "artifacts", "orient", "lint",
 ]
 const WIKI_KEYS: [str; 3] = ["root", "schema", "index"]
 const ARTIFACT_KEYS: [str; 2] = ["threads", "visualizations"]
@@ -217,7 +217,7 @@ pub fn load(config: Option<str>) -> Contract needs { std.sys.Fs } fails { wikid.
         std.Malformed { .. } => fail wikid.Failure.usage("cannot read $path: not UTF-8 text"),
     }
     let c = parse(text, path)?
-    if config is .Some(given) { c.command = "wikid --config ${wikid.output.shell_word(given)}" }
+    if config is .Some(given) { c.command = "${c.command} --config ${wikid.output.shell_word(given)}" }
     c
 }
 
@@ -379,6 +379,8 @@ priv fn read_contract(mut r: Reader, v: std.json.Value, root: str) -> Contract {
         r.check_path(path, "documents.${documents.len()}")
         documents.push(Place { path, absolute: "" })
     }
+    let command = if v.get_view("command").is_some() { r.text(v, "", "command") } else { "wikid" }
+    if command.contains("\n") { r.add("command", "must be one line") }
     let relations: Vec<str> = []
     for item in r.list(v, "", "relations") {
         let name = item.as_str() ?? ""
@@ -400,7 +402,7 @@ priv fn read_contract(mut r: Reader, v: std.json.Value, root: str) -> Contract {
 
     Contract {
         root: root.clone(),
-        command: "wikid",
+        command,
         wiki: r.path(wiki, "wiki", "root"),
         schema: r.maybe_path(wiki, "wiki", "schema"),
         index: r.maybe_path(wiki, "wiki", "index"),

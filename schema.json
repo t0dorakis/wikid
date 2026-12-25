@@ -9,6 +9,13 @@
   "properties": {
     "$schema": { "type": "string" },
     "version": { "const": 1 },
+    "command": {
+      "description": "How to call WikiD in this repository. WikiD shows it in the commands that it proposes.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^\\n]*$",
+      "default": "wikid"
+    },
     "wiki": {
       "description": "Where the wiki is.",
       "type": "object",
