@@ -154,7 +154,7 @@ The tests are bounded proofs. Each one checks a rule for every case of a finite 
 ### Release
 
 1. Every change on `main` updates a pull request with the next version and its changelog. The commit subjects decide the version: `fix:` raises the last number and `feat:` raises the middle one.
-2. Merge that pull request. GitHub tests and builds every program, installs the packages on macOS, Linux and Windows, and hands them to npm.
+2. Choose "Approve workflows to run" in that pull request, and merge it when the checks pass. GitHub tests and builds every program, installs the packages on macOS, Linux and Windows, and hands them to npm.
 3. Approve the packages under "Staged Packages" on npmjs.com. Users can install the version after that.
 
 ## Credits
