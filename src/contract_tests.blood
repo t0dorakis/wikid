@@ -164,6 +164,8 @@ test "a value of the wrong shape is named once" {
         ("\"default\": []", "\"default\": \"x\"", "fields.sources.default: must be an allowed value of type pages"),
         ("\"default\": []", "\"default\": [], \"values\": 7", "fields.sources.values: must be a list"),
         ("[\"PRODUCT.md\"]", "7", "documents: must be a list"),
+        ("\"version\": 1", "\"version\": 1, \"command\": \"\"", "command: must be a non-empty string"),
+        ("\"version\": 1", "\"version\": 1, \"command\": \"a\\nb\"", "command: must be one line"),
         ("\"Consequences\"]", "\" \", \"Consequences\", \"Context\"]", "pageTypes.decision.requiredSections: required sections must be non-empty single-line H2 names; pageTypes.decision.requiredSections: required sections must be unique"),
         ("\"concept\": {", "\"concept\": 7, \"Zed\": {", "pageTypes.concept: must be an object; pageTypes.Zed: must be lowercase kebab-case"),
         ("\"Consequences\"]", "\"Consequences\", \"A\\nB\"]", "pageTypes.decision.requiredSections: required sections must be non-empty single-line H2 names"),
@@ -367,6 +369,8 @@ test "a given configuration sets the root and stays in the commands" {
         wikid.repo.put("my wiki/w.json", wikid.repo.config())?
         let c = load(.Some("/repo/my wiki/w.json"))?
         assert c.root == "/repo/my wiki" && c.command == "wikid --config '/repo/my wiki/w.json'"
+        wikid.repo.put("w.json", wikid.repo.config().replace("\"version\": 1", "\"version\": 1, \"command\": \"bun x\""))?
+        assert load(.Some("/repo/w.json"))?.command == "bun x --config /repo/w.json"
     }
 }
 

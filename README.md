@@ -24,17 +24,12 @@ WikiD keeps that knowledge next to the code. Your agent searches it before it wo
 Paste this to your coding agent:
 
 ```text
-Set up WikiD in this repository. Read this guide and follow it:
-https://raw.githubusercontent.com/t0dorakis/wikid/main/skills/wikid/references/setup.md
+Set up WikiD in this repository. Run `npx @t0dorakis/wikid guide setup` and follow it.
 ```
 
-The agent looks at your repository, asks which pages and rules you want, writes the configuration, and adds the check to every commit.
+The agent looks at your repository, asks which pages and rules you want, and writes the configuration. It adds the check to every commit and a short section to `AGENTS.md`, `CLAUDE.md` or wherever your agents get their instructions.
 
-The [skill](skills/wikid/SKILL.md) then teaches your agents to use the wiki in every session:
-
-```sh
-npx skills add t0dorakis/wikid
-```
+From then on, every session knows the wiki. `wikid guide` prints the details, so there is no skill to install and the text always matches your version.
 
 ## What agents do with it
 
@@ -87,6 +82,7 @@ Every search result names the file and the lines to read next, so an agent doesn
 
 | Part | What you decide |
 |---|---|
+| `command` | How WikiD is called here, such as `pnpm exec wikid` |
 | `wiki` | The folder, and whether there is an index and a schema page |
 | `documents` | Which files outside the wiki count as knowledge |
 | `fields` | Which header fields exist, their type, their allowed values, their default, and whether they are required |
@@ -111,7 +107,9 @@ Every search result names the file and the lines to read next, so an agent doesn
 | `wikid new --type runbook --title "Deploy fails"` | Creates a page that passes `lint` |
 | `wikid log new --kind research --summary "Tested X"` | Records an event |
 | `wikid log list` | Lists events, newest first |
-| `wikid init` | Starts a wiki |
+| `wikid init` | Starts a wiki, or adds its missing files |
+| `wikid guide` | Explains to an agent how to use the wiki |
+| `wikid guide setup` | Explains to an agent how to set it up |
 
 Add `--json` for JSON. Add `--help` to any command for its options.
 

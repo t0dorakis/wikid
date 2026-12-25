@@ -23,7 +23,8 @@
     "wikid": "bin/wikid"
   },
   "files": [
-    "bin"
+    "bin",
+    "skills"
   ],
   "engines": {
     "node": ">=20"

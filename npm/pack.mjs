@@ -49,6 +49,7 @@ for (const [system, cpu, licenses] of platforms) {
 const dir = path.join(work, "wikid")
 fs.cpSync(path.join(here, "wikid"), dir, { recursive: true })
 for (const file of ["README.md", "LICENSE"]) fs.copyFileSync(path.join(here, "..", file), path.join(dir, file))
+fs.cpSync(path.join(here, "../skills"), path.join(dir, "skills"), { recursive: true })
 pack(dir, main)
 
 function pack(dir, manifest) {

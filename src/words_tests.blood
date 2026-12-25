@@ -1,7 +1,7 @@
 /// Proofs about splitting text and counting words.
 namespace wikid.words
 
-const SYMBOLS: [str; 6] = ["a", "_", "-", "$$", "ä", "—"]
+const SYMBOLS: [str; 6] = ["a", "_", "-", "\u{301}", "ä", "—"]
 
 priv fn words_in(text: str) -> Vec<str> {
     let out: Vec<str> = []
@@ -17,7 +17,7 @@ priv fn plain_words(picks: [u64]) -> (Vec<str>, Vec<str>) {
     let word = ""
     for i in picks {
         let symbol = SYMBOLS[i]
-        if symbol == "a" || symbol == "$$" || symbol == "ä" {
+        if symbol == "a" || symbol == "\u{301}" || symbol == "ä" {
             word.push(symbol)
         } else if !word.is_empty() {
             words.push(std.mem.take(mut word))
@@ -53,6 +53,16 @@ priv fn splits_plainly(picks: [u64], before: u64, after: u64) -> bool {
 
 test "words and names are found, whatever surrounds them" {
     wikid.proof.lists(6, 6) { picks => splits_plainly(picks, 0, 0) }.check()
+}
+
+test "a name in Markdown is found without the signs around it" {
+    for sign in "`$<>=+|~^*\t(\"".chars() {
+        let text = ""
+        text.push_char(sign)
+        text.push("mintToken")
+        text.push_char(sign)
+        assert words_in(text) == ["mintToken"]
+    }
 }
 
 test "a name may start with any letter" {

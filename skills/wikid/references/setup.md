@@ -4,9 +4,9 @@ These steps are for the agent that does the work. The result is a wiki that fits
 
 ## 1. Look around
 
-- Does the repository already have knowledge pages, such as `docs/adr`, `docs/runbooks`, `specs` or `notes`? Note their folders, headers and status words.
+- Does the repository already have knowledge pages, such as `docs/adr`, `docs/runbooks`, `specs` or `notes`? Note their folders, headers and status words, and how many pages use each.
 - Which package manager, Git hooks and CI does it use?
-- Is there an `AGENTS.md` or `CLAUDE.md`?
+- Where do the agents of this repository get their instructions? Look for `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.cursor/rules`, and links or imports between them.
 
 ## 2. Ask once
 
@@ -26,16 +26,19 @@ Put your proposal and these questions into one message. Take the default when th
 npm install --save-dev @t0dorakis/wikid
 ```
 
-Always write the full name after `npx`. The short name `wikid` belongs to a different package on npm.
+Use the package manager of the repository. In a repository without one, run `npm install --global @t0dorakis/wikid`.
+
+The commands below start with `npx @t0dorakis/wikid`. Replace that when the repository runs its tools in another way, such as `pnpm exec wikid`, or `wikid` after a global installation. Write your choice into `command` in the configuration, so that WikiD proposes commands that work. Never run `npx wikid`, because the short name belongs to a different package on npm.
 
 **For a new wiki,** run `npx @t0dorakis/wikid init --title "Knowledge of <project>"`. It writes the configuration below and an empty wiki.
 
-**For an existing folder,** write the configuration first. Copy it from below into `wikid.config.json` in the root of the repository. Set `wiki.root` and each `folder` to the folders that exist, and remove the page types that nobody wants. Then run `npx @t0dorakis/wikid init --title "Knowledge of <project>"`. It adds only the files and folders that are missing and never changes an existing page.
+**For existing pages,** read [step 5](#5-convert-existing-pages) now, because you merge names and statuses before you configure them. Then write the configuration. Copy it from below into `wikid.config.json` in the root of the repository. Set `wiki.root` and each `folder` to the folders that exist, and remove the page types that nobody wants. Then run `npx @t0dorakis/wikid init --title "Knowledge of <project>"`. It adds only the files and folders that are missing and never changes an existing page.
 
 ```json
 {
   "$schema": "https://raw.githubusercontent.com/t0dorakis/wikid/main/schema.json",
   "version": 1,
+  "command": "npx @t0dorakis/wikid",
   "wiki": { "root": "wiki", "schema": "SCHEMA.md", "index": "index.md" },
   "documents": [],
   "fields": {
@@ -184,7 +187,38 @@ After you add or remove a type, run `npx @t0dorakis/wikid lint`. It prints the n
 
 ## 5. Convert existing pages
 
-Skip this step when there are none. Every page needs a header between two `---` lines. Take the values from the page or from Git, and never guess them:
+Skip this step when there are none.
+
+### Merge what means the same
+
+Old pages often use many words for one thing, because many people and agents wrote them. Don't copy that into the configuration. `lint` would accept it, but nobody could filter the wiki any more.
+
+1. List every folder, page type, status, header field and tag that the pages use, and count them. Include status lines in the text.
+2. Merge the ones that mean the same. Do this for each list, and write the result down as a table from old to new.
+3. Write only the new names into the configuration. Then convert the pages with the table.
+
+| What | Rule | Example |
+|---|---|---|
+| Status | At most six per type. Each one tells the reader something different about whether to trust or follow the page. | `done`, `complete`, `completed`, `implemented` and `verified` become `completed` |
+| Page type | One type for each question that readers ask. An old type with only a few pages usually belongs to another one. | `plans-yolo`, `proposals` and `plans` become `plan` |
+| Header field | One name for each meaning | `date`, `created_at` and `Date:` become `created` |
+| File name | One pattern for each type | `2026-01-15-topic.md` for plans, `topic.md` for runbooks |
+
+- Start from the status words above, and add one only when the pages need it.
+- Decide by the meaning in the page, not by the word. A plan that is `ready` hasn't started, so it is a `draft` or `active`, and not `completed`.
+- When a page has no status, look for evidence in the page, the code or Git. Without evidence, use the most careful status, such as `draft` or `archived`. Don't invent a status like `unknown`.
+- Show the table to the person before you convert, if somebody can answer. Put it into the commit message in any case.
+
+### Move the pages
+
+- Keep pages directly in the folder of their type. `lint` reports pages in folders below it. Turn `plans/checkout/step-1.md` into `plans/checkout-step-1.md`, and link the parts with `related`.
+- Give every page a file name that no other page has. Two pages called `root.md` or `README.md` can't be told apart.
+- Move pictures, scripts and other files along, and correct the links to everything that moved, also in code and configuration.
+- Write a script for more than a few pages. Count pages and other files before and after, and compare the texts, so that nothing gets lost.
+
+### Write the headers
+
+Every page needs a header between two `---` lines. Take the values from the page or from Git, and never guess them. Fields that the configuration doesn't name can stay.
 
 | Field | Where it comes from |
 |---|---|
@@ -192,7 +226,7 @@ Skip this step when there are none. Every page needs a header between two `---` 
 | `type` | The page type of the folder |
 | `created` | The date in the page, or `git log --follow --format=%cs -- <file> \| tail -1` |
 | `updated` | The last change of the meaning, or the same as `created` |
-| `status` | The status in the page, as one of the allowed `values` |
+| `status` | The status in the page, translated with your table |
 | `relations` | "Superseded by 3" in page 1 becomes `supersedes` in page 3 |
 
 A header after the conversion:
@@ -212,30 +246,34 @@ relations:
 
 - Name a page by its folder and its file name without `.md`, as in `adr/0001-use-postgres`.
 - Remove the old date and status lines from the text, so that nobody has to keep both.
-- Keep the file names when other files link to them. For numbered names, leave `datePrefix` out and create new pages with `--slug 0004-use-redis`.
+- Keep good file names, because other files link to them. For numbered names, leave `datePrefix` out and create new pages with `--slug 0004-use-redis`.
 - Rename headings, or change `requiredSections` to the headings that the pages already have.
 
-## 6. Explain the wiki
+## 6. Tell the agents
 
-Replace each `TODO` in the schema page. Say in one or two sentences per type when to write a page and when not to.
+First, replace each `TODO` in the schema page. Say in one or two sentences per type when to write a page and when not to.
 
-Add this to `AGENTS.md` or `CLAUDE.md`, and change it to fit your page types:
+Then change what agents do in every session. They only use the wiki when their standing instructions say so, because a skill alone is easy to miss. Add a short section to the instructions that they always load. This is a good start:
 
 ```markdown
 ## Wiki
 
-`wiki/` holds our decisions, experiments and runbooks. The `wikid` skill explains the commands.
+`wiki/` is the memory of this repository: decisions, experiments and runbooks. Keep lasting knowledge there and not in a private memory.
 
-- Before a design choice, a fix or an experiment, run `npx @t0dorakis/wikid find "<topic>"` and read the pages it names.
-- Record a decision, an experiment or a repaired failure in the same change, with `npx @t0dorakis/wikid new`.
+- Before a design choice, a fix or an experiment, run `npx @t0dorakis/wikid find "<topic>"` and read the lines it names.
+- Afterwards, record what you decided, measured or repaired in the same change as the code. `npx @t0dorakis/wikid guide` explains how.
 - Run `npx @t0dorakis/wikid lint` after every change in the wiki.
 ```
 
-Install the skill for your coding agents:
+You decide where it goes and how it reads:
 
-```sh
-npx skills add t0dorakis/wikid
-```
+- Every agent that works here has to load it, and no agent should load it twice. When one file links to another or imports it, change only the original.
+- When there are no instructions yet, create `AGENTS.md`. Most agents read it.
+- Don't send agents to the schema page or the index before a search. `find` already names the page and the lines, and every extra file costs time. The schema page is for writing.
+- Fit the text to the page types, the folder and the command of this repository. Merge it with rules about knowledge or documentation that exist, and remove what contradicts it.
+- Keep it short, because some repositories limit the size of these files. But keep all three rules and the exact `find` command. `guide` holds the details and always matches the installed version.
+
+The npm package also contains the same text as a skill, in `node_modules/@t0dorakis/wikid/skills/wikid`. Link or copy it only when the repository manages its skills.
 
 ## 7. Check every commit
 
@@ -243,7 +281,7 @@ Add `npx @t0dorakis/wikid lint` to the pre-commit hook that exists, and to the C
 
 Run `npm ci` before the check in CI, so that it uses the version from the lock file. Without an installed package, `npx` fetches the newest version.
 
-If there is no hook yet, commit one as `.githooks/pre-commit`, make it executable, and run `git config core.hooksPath .githooks`. Every clone needs that command once, so add it to `AGENTS.md`:
+If there is no hook yet, commit one as `.githooks/pre-commit`, make it executable, and run `git config core.hooksPath .githooks`. Every clone needs that command once, so add it to the instructions for agents:
 
 ```sh
 #!/bin/sh
@@ -257,4 +295,5 @@ If there is no CI, say so in your report instead of adding one.
 1. Make sure that the wiki holds two or three real pages. If it is empty, write down decisions that the code or its history proves. Don't invent any.
 2. Run `npx @t0dorakis/wikid lint` until it reports no errors.
 3. Search for one of the pages with other words than its title: `npx @t0dorakis/wikid find "<words>"`.
-4. Tell the person which types, fields and checks are on, and what you left out.
+4. Run `npx @t0dorakis/wikid catalog --type <type> --status <status>` for a few combinations. Two statuses that you can't explain apart belong together.
+5. Tell the person which types, statuses, fields and checks are on, what you merged, where you put the section for agents, and what you left out.

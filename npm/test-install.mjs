@@ -2,7 +2,7 @@
 // Run: node npm/test-install.mjs <output folder of pack.mjs>
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
@@ -34,6 +34,8 @@ const repo = join(project, "repo")
 mkdirSync(repo)
 assert.match(succeed(wikid, ["--version"], repo), new RegExp(version.replaceAll(".", "\\.")))
 succeed(wikid, ["init"], repo)
+assert.match(succeed(wikid, ["guide"], repo), /^# WikiD\n/)
+assert(existsSync(join(project, "node_modules/@t0dorakis/wikid/skills/wikid/SKILL.md")))
 succeed(wikid, ["lint"], repo)
 assert.equal(typeof JSON.parse(succeed(wikid, ["find", "wiki", "--json"], repo)).totalMatches, "number")
 assert.equal(run(wikid, ["read", "nope"], repo).status, 64)

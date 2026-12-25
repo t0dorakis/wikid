@@ -41,12 +41,10 @@ test "every character class agrees with a walk through its table" {
     }
 }
 
-test "ASCII separators are white space and Unicode punctuation" {
-    let listed = "\n\r !\"#%&'()*,-./:;?@[\\]_{}"
+test "every ASCII character except letters and digits splits words" {
     for c in 0..128 {
         let b = c.to_u8()
-        let is_listed = std.bytes.find_byte(listed, 0, listed.len(), b) < listed.len()
-        assert is_ascii_separator(b) == is_listed && is_separator(c.to_u32()) == is_listed
+        assert is_ascii_separator(b) != std.text.is_ascii_alnum(b) && is_separator(c.to_u32()) == is_ascii_separator(b)
         assert is_word(c.to_u32()) == std.text.is_ascii_alnum(b)
     }
 }

@@ -83,7 +83,12 @@ priv enum Command {
     }
     /// Write or list events.
     Log { command: LogCommand }
-    /// Start a wiki in this repository.
+    /// Explain to an agent how to use the wiki, or how to set it up.
+    Guide {
+        @cli.Command(positional: true, help: "What to explain: use or setup", default: "use")
+        topic: Topic
+    }
+    /// Start a wiki in this repository, or add its missing files.
     Init {
         @cli.Command(help: "Title of the index page (default: Knowledge Wiki)")
         title: Option<str>
@@ -91,6 +96,10 @@ priv enum Command {
         dry_run: bool
     }
 }
+
+/// What `wikid guide` explains.
+@derive(Copy, Eq, cli.Value)
+priv enum Topic { Use, Setup }
 
 @derive(cli.Command)
 priv enum LogCommand {
@@ -134,6 +143,8 @@ priv fn answer(args: Vec<str>) -> (str, u8)
             },
         }
         format = if a.json { .Json } else { a.format }
+        // The guide is Markdown, so it needs no YAML around it.
+        if a.command is .Guide { topic } && format == .Yaml { return (guide_text(topic), 0) }
         (wikid.output.render(run(a)?, format), 0)
     } catch {
         Failure { code, message, exit } => {
@@ -155,10 +166,22 @@ priv fn wanted_format(args: Vec<str>) -> wikid.output.Format {
     .Yaml
 }
 
+priv fn guide_text(topic: Topic) -> str {
+    match topic {
+        .Use => wikid.guide.USE.clone(),
+        .Setup => wikid.guide.SETUP.clone(),
+    }
+}
+
 priv fn run(move a: Args) -> std.json.Value
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { Failure } {
     let Args { config, command, .. } = move a
     if command is .Init { title, dry_run } { return wikid.scaffold.run(config, title, dry_run)? }
+    if command is .Guide { topic } {
+        let o = wikid.output.object()
+        o.push("guide", .Str(guide_text(topic)))
+        return o.finish()
+    }
     let c = wikid.contract.load(config)?
     match move command {
         .Find { query, limit, offset, kind, status } => {
@@ -183,6 +206,6 @@ priv fn run(move a: Args) -> std.json.Value
             wikid.chronology.create(c, wikid.chronology.Event { kind, summary, files: file, issue })?
         },
         .Log { command: .List { limit } } => wikid.chronology.list(c, limit)?,
-        .Init { .. } => fail Failure.runtime("init runs without a configuration"),
+        .Init { .. } | .Guide { .. } => fail Failure.runtime("this command runs without a configuration"),
     }
 }
