@@ -1,0 +1,311 @@
+/// Proofs about what counts as knowledge and what is known about it.
+namespace wikid.corpus
+
+/// A file, and the kind of result it makes. None for a file that isn't knowledge.
+const FILES: [(str, str); 32] = [
+    ("OTHER.md", ""),
+    ("PRODUCT.md", "contract"),
+    ("wiki/SCHEMA.md", "contract"),
+    ("wiki/concepts/.hidden.md", ""),
+    ("wiki/concepts/B.MD", "concept"),
+    ("wiki/concepts/_README.md", ""),
+    ("wiki/concepts/a.conversation.md", ""),
+    ("wiki/concepts/a.md", "concept"),
+    ("wiki/concepts/a.txt", ""),
+    ("wiki/concepts/deep/a.md", ""),
+    ("wiki/index.md", ""),
+    ("wiki/log/2026-01-01-000000-a.jsonl", ""),
+    ("wiki/reports/a.md", ""),
+    ("wiki/stray.md", ""),
+    ("wiki/threads/.hidden/a.md", ""),
+    ("wiki/threads/t/.hidden.md", ""),
+    ("wiki/threads/t/.hidden/a.md", ""),
+    ("wiki/threads/t/_README.md", ""),
+    ("wiki/threads/t/a.conversation.md", ""),
+    ("wiki/threads/t/a.html", "thread"),
+    ("wiki/threads/t/a.json", "thread"),
+    ("wiki/threads/t/a.md", "thread"),
+    ("wiki/threads/t/a.png", "binary-artifact"),
+    ("wiki/threads/t/deep/er/a.csv", "thread"),
+    ("wiki/threads/t/noext", "binary-artifact"),
+    ("wiki/threads/top.txt", "thread"),
+    ("wiki/visualizations/.hidden.html", ""),
+    ("wiki/visualizations/.hidden/a.html", ""),
+    ("wiki/visualizations/a.HTM", "visualization"),
+    ("wiki/visualizations/a.html", "visualization"),
+    ("wiki/visualizations/a.png", ""),
+    ("wiki/visualizations/deep/a.html", "visualization"),
+]
+
+priv fn paths_and_kinds(c: Corpus) -> str {
+    let out = ""
+    for it in c.items { out.push("${it.path} ${it.kind}\n") }
+    out
+}
+
+test "every pair of files gives exactly the knowledge in it, sorted by path" {
+    for picks in wikid.proof.every([32, 32]) {
+        if picks[0] > picks[1] { continue }
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let want = ""
+            for i in 0..32 {
+                if i != picks[0] && i != picks[1] { continue }
+                wikid.repo.put(FILES[i].0, wikid.repo.page("concept", "T"))?
+                if FILES[i].1 != "" { want.push("${FILES[i].0} ${FILES[i].1}\n") }
+            }
+            wikid.proof.check(paths_and_kinds(load(wikid.repo.load()?, .None)) == want, picks)
+        }
+    }
+}
+
+test "all files together are read once each" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let want = ""
+        for f in FILES {
+            wikid.repo.put(f.0, wikid.repo.page("concept", "T"))?
+            if f.1 != "" { want.push("${f.0} ${f.1}\n") }
+        }
+        let corpus = load(wikid.repo.load()?, .None)
+        assert paths_and_kinds(corpus) == want
+        assert corpus.kinds() == ["binary-artifact", "concept", "contract", "thread", "visualization"]
+        assert corpus.statuses() == ["active"] && corpus.scans.is_empty()
+    }
+}
+
+test "every text format of a thread is searched, and HTML only by its path" {
+    for ext in ["md", "markdown", "txt", "json", "yaml", "yml", "csv", "xml", "svg", "html", "htm", "MD", "png", "pdf"] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            wikid.repo.put("wiki/threads/t/a.$ext", "needle")?
+            let it = load(wikid.repo.load()?, .None).items[0].clone()
+            let is_text = !["html", "htm", "png", "pdf"].to_vec().contains(ext)
+            assert it.kind == if ext == "png" || ext == "pdf" { "binary-artifact" } else { "thread" }
+            assert it.body_text() == if is_text { "needle" } else { "" }
+            assert it.collection == .Some("wiki/threads/t")
+        }
+    }
+}
+
+test "a page is described by its header first and its text second" {
+    for picks in wikid.proof.every([3, 2, 2, 2, 2, 2]) {
+        let header = ["type: concept\n", "type: guide\n", ""][picks[0]].clone()
+        if picks[1] == 1 { header.push("title: Named\n") }
+        if picks[2] == 1 { header.push("status: draft\n") }
+        if picks[3] == 1 { header.push("updated: 2026-01-02\ncreated: 2026-01-01\n") }
+        if picks[4] == 1 { header.push("sources: [s]\nrelations:\n  extends: [x]\n") }
+        let body = if picks[5] == 1 { "# Heading\n\nLead.\n\n## More\n" } else { "Lead.\n" }
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            wikid.repo.put("wiki/concepts/file-name.md", "---\n$header---\n$body")?
+            let items = load(wikid.repo.load()?, .None).items
+            if picks[0] != 0 {
+                wikid.proof.check(items.is_empty(), picks)
+                continue
+            }
+            let it = items[0].clone()
+            let title = if picks[1] == 1 { "Named" } else if picks[5] == 1 { "Heading" } else { "concepts/file-name" }
+            let page = it.page.clone().get()?
+            let extends: Vec<str> = if picks[4] == 1 { ["x"] } else { [] }
+            let sources: Vec<str> = if picks[4] == 1 { ["s"] } else { [] }
+            let holds = it.title == title && it.status == some_if(picks[2] == 1, "draft") && it.updated == some_if(picks[3] == 1, "2026-01-02")
+                && page.created == some_if(picks[3] == 1, "2026-01-01") && it.summary == "Lead."
+                && it.headings == if picks[5] == 1 { "Heading\nMore" } else { "" } && it.body_text() == body
+                && page.slug == "concepts/file-name" && page.sources == sources && page.relations[3] == extends
+                && page.relations[0].is_empty() && page.relations[4].is_empty() && !it.wants_git_date
+            wikid.proof.check(holds, picks)
+        }
+    }
+}
+
+priv fn some_if(yes: bool, s: str) -> Option<str> { if yes { .Some(s.clone()) } else { .None } }
+
+test "documents and artifacts are described by their header, their heading or their name" {
+    let texts: [str; 4] = ["Text.\n", "# Heading\n\n## More\n", "---\ntitle: Named\n---\nText.\n", "---\ntitle: Named\n---\n# Heading\n\n## More\n"]
+    for (path, names, headings) in [
+        ("PRODUCT.md", ["PRODUCT", "Heading", "PRODUCT", "Heading"], true), ("wiki/threads/a.md", ["a.md", "Heading", "Named", "Named"], true),
+        ("wiki/threads/t/a.txt", ["a.txt", "Heading", "a.txt", "Heading"], false),
+    ] {
+        for i in 0..4 {
+            provide { std.sys.MemFs, std.tasks.PoolTasks } {
+                wikid.repo.put(path, texts[i])?
+                let it = load(wikid.repo.load()?, .None).items[0].clone()
+                assert it.title == names[i] && it.headings == if headings && i % 2 == 1 { "Heading\nMore" } else { "" }
+                assert it.page.is_none() && it.status.is_none() && it.summary == ""
+                let collection: Option<str> = match path {
+                    "PRODUCT.md" => .None,
+                    "wiki/threads/a.md" => .Some("wiki/threads/a.md"),
+                    _ => .Some("wiki/threads/t"),
+                }
+                assert it.collection == collection
+            }
+        }
+    }
+}
+
+test "a page that doesn't count hides no other page" {
+    for picks in wikid.proof.every([2, 2, 2, 2, 2, 2]) {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let want = ""
+            for i in 0..6 {
+                wikid.repo.put("wiki/concepts/$i.md", wikid.repo.page(if picks[i] == 1 { "concept" } else { "guide" }, "T"))?
+                if picks[i] == 1 { want.push("wiki/concepts/$i.md concept\n") }
+            }
+            wikid.proof.check(paths_and_kinds(load(wikid.repo.load()?, .None)) == want, picks)
+        }
+    }
+}
+
+test "a page folder with a hidden part holds no knowledge" {
+    for (folder, is_open) in [("c", true), ("a/c", true), ("c.", true), (".c", false), ("a/.c", false)] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            wikid.repo.put("wikid.config.json", wikid.repo.config().replace("\"concepts\"", "\"$folder\""))?
+            wikid.repo.put("wiki/$folder/a.md", wikid.repo.page("concept", "T"))?
+            assert load(wikid.contract.load(.Some(wikid.repo.CONFIG))?, .None).items.is_empty() != is_open
+        }
+    }
+}
+
+test "a search counts the words of every field, and of a picture's description" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        wikid.repo.put("wiki/concepts/p.md", "---\ntype: concept\ntitle: key\nstatus: z\n---\none key\n\n# a b key\n")?
+        wikid.repo.put("wiki/guides/a.md", wikid.repo.page("guide", "T"))?
+        wikid.repo.put("wiki/threads/t/x.md", "key")?
+        wikid.repo.put("wiki/threads/t/x.png", "\0")?
+        let c = wikid.repo.load()?
+        let search = Search { query: wikid.search.Query.parse("key"), kind: .None, status: .None }
+        let corpus = load(c, .Some(search.clone()))
+        assert corpus.items.len() == 4 && corpus.scans.len() == 4 && corpus.statuses() == ["active", "z"]
+        let fields: Vec<u64> = []
+        for h in corpus.scans[0].hits { fields.push(h.field) }
+        assert corpus.scans[0].lengths == [1, 4, 2, 3, 4] && fields == [0, 2, 3, 4]
+        assert corpus.scans[3].item == 3 && corpus.scans[3].hits.len() == 1 && corpus.scans[3].hits[0].field == 4
+        search.kind = .Some("binary-artifact")
+        let filtered = load(c, .Some(search))
+        assert filtered.items.len() == 4 && filtered.scans.len() == 1 && filtered.scans[0].item == 3
+    }
+}
+
+test "a stated date beats Git, and Git beats no date" {
+    let fields: [str; 5] = ["", "updated", "date", "created", "created updated"]
+    let names: [str; 7] = ["t/a.md", "t/a.json", "t/a.yaml", "t/a.yml", "t/a.txt", "t/a.html", "t/a.png"]
+    for picks in wikid.proof.every([7, 5, 3]) {
+        let (ext, with) = (picks[0], fields[picks[1]].clone())
+        let text = ""
+        for i in 0..2 {
+            let parts = with.split(" ")
+            if i >= parts.len() || parts[i].is_empty() { continue }
+            let date = if parts[i] == "updated" { "2026-02-02" } else { "2026-01-01" }
+            text.push(if ext == 1 { "${if i > 0 { "," } else { "" }}\"${parts[i]}\": \"$date\"" } else { "${parts[i]}: $date\n" })
+        }
+        if ext == 0 { text = "---\n$text---\nBody" }
+        if ext == 1 { text = "{$text}" }
+        let path = "wiki/threads/${names[ext]}"
+        let history: str = ["", "WIKID-DATE:2026-05-05\n\nwiki/threads/other.txt\n$path\n\nWIKID-DATE:2020-01-01\n\n$path\n", "WIKID-DATE:2026-05-05\n\nwiki/threads/other.txt\n"][picks[2]].clone()
+        // Markdown knows `updated` and `created`; data files know `date` too; the rest states nothing.
+        let states = ext < 4 && !with.is_empty() && !(ext == 0 && with == "date")
+        let want = if states {
+            some_if(true, if with.contains("updated") { "2026-02-02" } else { "2026-01-01" })
+        } else {
+            some_if(picks[2] == 1, "2026-05-05")
+        }
+        provide { std.sys.MemFs, std.tasks.PoolTasks, std.sys.Process.Test, std.sys.Process.Scripted } {
+            if !history.is_empty() { wikid.repo.put(".git/history", history)? }
+            wikid.repo.put(path, text)?
+            let c = wikid.repo.load()?
+            let corpus = load(c, .None)
+            corpus.fill_dates(c, [0])
+            wikid.proof.check(corpus.items[0].updated == want, picks)
+        }
+    }
+}
+
+test "a binary file is described only by its own neighbours" {
+    // Each file next to `t/chart.png`, and whether it says something about it.
+    let near: [(str, str, bool); 9] = [
+        ("t/chart.html", "<p>", false), ("t/chart.md", "---\nupdated: 2026-03-03\n---\nby name\n", true), ("t/chart.png.md", "---\nupdated: 2026-05-05\n---\nby full name", true),
+        ("t/chartx.md", "other name", false), ("t/deep/chart.md", "other folder", false), ("t/manifest.json", "{\n\"file\": \"other.png\"\n}", false),
+        ("t/my-Manifest.yaml", "- file: x\n- file: chart.png\n  date: 2026-04-04\n", true), ("t/notes.md", "chart.png", false), ("u/manifest.md", "wiki/threads/t/chart.png", false),
+    ]
+    let bodies: [str; 3] = ["by name", "by full name", "- file: chart.png\n  date: 2026-04-04"]
+    let marks: [u64; 9] = [9, 0, 1, 9, 9, 9, 2, 9, 9]
+    for picks in wikid.proof.every([2, 2, 2, 2, 2, 2, 2, 2, 2]) {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            wikid.repo.put("wiki/threads/t/chart.png", "\0")?
+            let sources: Vec<str> = []
+            let body: Vec<str> = []
+            for i in 0..9 {
+                if picks[i] == 0 { continue }
+                wikid.repo.put("wiki/threads/${near[i].0}", near[i].1)?
+                if near[i].2 {
+                    sources.push("wiki/threads/${near[i].0}")
+                    body.push(bodies[marks[i]].clone())
+                }
+            }
+            // The first file of the same name decides, then the manifest.
+            let date = if picks[1] == 1 {
+                some_if(true, "2026-03-03")
+            } else if picks[2] == 1 {
+                some_if(true, "2026-05-05")
+            } else {
+                some_if(picks[6] == 1, "2026-04-04")
+            }
+            let corpus = load(wikid.repo.load()?, .None)
+            let holds = false
+            for it in corpus.items {
+                if it.path != "wiki/threads/t/chart.png" { continue }
+                let got: Vec<str> = []
+                for s in it.sources { got.push(s.path.clone()) }
+                holds = got == sources && it.body_text() == std.text.join(body, "\n") && it.updated == date
+                    && it.wants_git_date == date.is_none()
+            }
+            wikid.proof.check(holds, picks)
+        }
+    }
+}
+
+test "links are followed once and never out of the repository" {
+    let targets: [str; 9] = ["/away/file.txt", "/away", "/repo/wiki/threads", "/repo/wiki/threads/t", "/repo/docs", "/repo/docs/deep", "/repo/docs/a.txt", "/nowhere", "/repo/chain"]
+    for picks in wikid.proof.every([9, 9]) {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            std.sys.Fs.make_dir_all("/away")?
+            std.sys.write_text("/away/file.txt", "secret")?
+            wikid.repo.put("docs/a.txt", "A")?
+            wikid.repo.put("docs/deep/b.txt", "B")?
+            std.sys.Fs.symlink("/repo/docs", "/repo/chain")?
+            std.sys.Fs.make_dir_all("/repo/wiki/threads/t")?
+            std.sys.Fs.symlink(targets[picks[0]], "/repo/wiki/threads/t/l0")?
+            std.sys.Fs.symlink(targets[picks[1]], "/repo/wiki/threads/t/l1")?
+            let want: Vec<str> = []
+            let (seen_docs, seen_deep) = (false, false)
+            for i in 0..2 {
+                let at = "wiki/threads/t/l$i"
+                let to = picks[i]
+                if (to == 4 || to == 8) && !seen_docs {
+                    seen_docs = true
+                    want.push("$at/a.txt")
+                    want.push("$at/deep/b.txt")
+                } else if to == 5 && !seen_docs && !seen_deep {
+                    seen_deep = true
+                    want.push("$at/b.txt")
+                } else if to == 6 {
+                    want.push(at)
+                }
+            }
+            let got: Vec<str> = []
+            for it in load(wikid.repo.load()?, .None).items { got.push(it.path.clone()) }
+            wikid.proof.check(got == want, picks)
+        }
+    }
+}
+
+test "a linked page counts while it stays in the repository" {
+    for target in ["/repo/docs/a.md", "/away/a.md", "/nowhere", "/repo/docs"] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            std.sys.Fs.make_dir_all("/away")?
+            std.sys.write_text("/away/a.md", wikid.repo.page("concept", "Away"))?
+            wikid.repo.put("docs/a.md", wikid.repo.page("concept", "Near"))?
+            std.sys.Fs.make_dir_all("/repo/wiki/concepts")?
+            std.sys.Fs.symlink(target, "/repo/wiki/concepts/l.md")?
+            let want = if target == "/repo/docs/a.md" { "wiki/concepts/l.md concept\n" } else { "" }
+            assert paths_and_kinds(load(wikid.repo.load()?, .None)) == want
+        }
+    }
+}

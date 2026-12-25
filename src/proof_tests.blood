@@ -1,0 +1,94 @@
+/// Proves a law by checking it for every case of a finite space.
+///
+/// A case is a list of choices, each a number below its bound. Nothing is sampled: a proof ends
+/// after the last case, so a passing test means that the space holds no counterexample.
+namespace wikid.proof
+
+/// What came out of checking a law.
+pub enum Verdict {
+    /// The law holds in every one of these cases.
+    Proved { cases: u64 }
+    /// The law fails here. No shorter list of choices breaks it.
+    Refuted { case: Vec<u64> }
+}
+
+/// Checks `law` for every combination that takes one choice below each bound.
+pub fn combinations(bounds: Vec<u64>, law: (Vec<u64>) -> bool) -> Verdict {
+    let picks: Vec<u64> = Vec.filled(bounds.len(), 0)
+    let cases: u64 = 0
+    loop {
+        if !law(picks) { return .Refuted { case: picks } }
+        cases += 1
+        // Counts up like an odometer, last wheel first.
+        let wheel = bounds.len()
+        while wheel > 0 && picks[wheel - 1] + 1 == bounds[wheel - 1] {
+            wheel -= 1
+            picks[wheel] = 0
+        }
+        if wheel == 0 { return .Proved { cases } }
+        picks[wheel - 1] += 1
+    }
+}
+
+/// Checks `law` for every list of up to `longest` choices below `count`, short lists first.
+pub fn lists(count: u64, longest: u64, law: (Vec<u64>) -> bool) -> Verdict {
+    let cases: u64 = 0
+    for length in 0..longest + 1 {
+        match combinations(Vec.filled(length, count), law) {
+            .Proved { cases: n } => { cases += n },
+            .Refuted { case } => return .Refuted { case },
+        }
+    }
+    .Proved { cases }
+}
+
+/// Fails the test unless the law was proved, and names the counterexample.
+pub fn Verdict.check(v: Verdict) needs { std.test.Asserts } {
+    if v is .Refuted { case } { std.test.fail_msg("the law fails for the choices $case") }
+}
+
+/// Every combination as a list, for a law that needs its own file system for each case.
+pub fn every(bounds: Vec<u64>) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    let _ = combinations(bounds) { picks =>
+        out.push(picks.clone())
+        true
+    }
+    out
+}
+
+/// Fails the test when the law doesn't hold for the choices `picks`.
+pub fn check(holds: bool, picks: Vec<u64>) needs { std.test.Asserts } {
+    if !holds { std.test.fail_msg("the law fails for the choices $picks") }
+}
+
+/// Fails the test with `message` when `holds` is false.
+pub fn expect(holds: bool, message: str) needs { std.test.Asserts } { if !holds { std.test.fail_msg(message) } }
+
+/// The text that `picks` spells with `symbols`.
+pub fn spell(symbols: [str], picks: [u64]) -> str {
+    let out = ""
+    for i in picks { out.push(symbols[i]) }
+    out
+}
+
+test "every case is counted once" {
+    for count in 1..4 {
+        for length in 0..5 {
+            let seen: Set<u64> = Set.new()
+            let verdict = combinations(Vec.filled(length, count)) { picks =>
+                let id: u64 = 0
+                for p in picks { id = id * count + p }
+                seen.insert(id)
+            }
+            let all: u64 = 1
+            for _ in 0..length { all *= count }
+            assert verdict is .Proved { cases } && cases == all && seen.len() == all
+        }
+    }
+}
+
+test "a broken law gives its shortest counterexample" {
+    let verdict = lists(3, 4) { picks => !picks.contains(2) }
+    assert verdict is .Refuted { case } && case == [2]
+}

@@ -1,0 +1,97 @@
+/// Proofs about page headers, headings and summaries.
+namespace wikid.frontmatter
+
+test "the header ends at the first closing line and the body keeps its place" {
+    let shapes: [str; 5] = ["---", "a: 1", "", "--- ", "# T"]
+    wikid.proof.lists(5, 6) { picks =>
+        let lines: Vec<str> = []
+        for i in picks { lines.push(shapes[i].clone()) }
+        let text = std.text.join(lines, "\n")
+        let s = split(text)
+        // An empty header doesn't count, and a closing line has to end.
+        let close: u64 = 0
+        for i in 2..std.num.max(lines.len(), 3) - 1 { if close == 0 && lines[i] == "---" { close = i } }
+        if lines.is_empty() || lines[0] != "---" || close == 0 {
+            !s.present && s.body_from == 0
+        } else {
+            s.present && text[s.yaml_from..s.yaml_to] == std.text.join(lines[1..close].to_vec(), "\n")
+                && text[s.body_from..] == std.text.join(lines[close + 1..].to_vec(), "\n")
+        }
+    }.check()
+}
+
+test "headings, title and summary come from the right lines" {
+    let shapes: [str; 9] = ["# One ", "##\u{a0}Two", "###### Six", "####### Seven", "#", "#tag", " \t", " some  prose ", "<!-- note -->"]
+    let found: [str; 9] = ["One", "Two", "Six", "", "", "", "", "", ""]
+    wikid.proof.lists(9, 5) { picks =>
+        let heads: Vec<str> = []
+        let first = "fallback"
+        let prose = ""
+        for i in picks {
+            if !found[i].is_empty() { heads.push(found[i].clone()) }
+            if i == 0 { first = "One" }
+            if i == 7 { prose = "some prose" }
+        }
+        let text = wikid.proof.spell(shapes, [])
+        for i in 0..picks.len() {
+            if i > 0 { text.push("\n") }
+            text.push(shapes[picks[i]])
+        }
+        headings(text) == std.text.join(heads, "\n") && title(text, "fallback") == first && summary(text) == prose
+    }.check()
+}
+
+test "a heading has at most the wanted number of levels" {
+    for level in 0..9 {
+        for max in 1..7 {
+            let line = "${"#".repeat(level)} Text"
+            let want: Option<str> = if level > 0 && level <= max { .Some("Text") } else { .None }
+            let got: Option<str> = if heading(line, max) is .Some(h) { .Some(h.to_owned()) } else { .None }
+            assert got == want
+        }
+    }
+    assert heading("a Text", 6).is_none()
+}
+
+test "a summary ends after 220 characters" {
+    for length in 210..230 {
+        let line = "x".repeat(length)
+        assert summary(line) == "x".repeat(std.num.min(length, 220))
+        // An emoji counts as two, and stays whole.
+        assert summary("${line}😀y").starts_with(summary(line))
+        assert wikid.unicode.units(summary("${line}😀y")) <= 221
+    }
+}
+
+test "only texts count as texts" {
+    let written: [str; 12] = ["word", "7", "\"7\"", "'7'", "true", "\"true\"", "null", "~", "\"\"", "2026-01-02", "[a]", "{a: b}"]
+    let texts: [str; 12] = ["word", "", "7", "7", "", "true", "", "", "", "2026-01-02", "", ""]
+    wikid.proof.combinations([12, 12, 12]) { picks =>
+        let m = parse("one: ${written[picks[0]]}\nlist: [${written[picks[0]]}, ${written[picks[1]]}]\nrelations:\n  related:\n    - ${written[picks[1]]}\n    - ${written[picks[2]]}\n")
+        let one: Option<str> = if texts[picks[0]].is_empty() { .None } else { .Some(texts[picks[0]].clone()) }
+        let list = m.list("list")
+        let related = m.relation("related")
+        m.error.is_none() && m.text("one") == one && m.text("list").is_none() && m.text("missing").is_none()
+            && list == wanted(texts, written, [picks[0], picks[1]]) && related == wanted(texts, written, [picks[1], picks[2]])
+            && m.relation("supports").is_empty() && m.list("one").len() == if picks[0] == 10 { 1 } else { 0 }
+    }.check()
+}
+
+/// The texts among the chosen values. An empty text is still a text in a list.
+priv fn wanted(texts: [str], written: [str], picks: [u64]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in picks { if !texts[i].is_empty() || written[i] == "\"\"" { out.push(texts[i].clone()) } }
+    out
+}
+
+test "a header that isn't a mapping holds nothing" {
+    for text in ["", "just text", "- a\n- b", "7"] {
+        let m = parse(text)
+        assert m.error.is_none() && m.root.is_none() && m.text("a").is_none()
+    }
+    for text in ["a: [", "a: b: c", "\"open", "a: 1\na: 2", "a: *b"] {
+        let m = parse(text)
+        if m.error.is_none() { std.test.fail_msg("no error for ${std.json.encode(text)}") }
+        assert m.error is .Some(why) && why.starts_with("line ") && m.root.is_none()
+    }
+}

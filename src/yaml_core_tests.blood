@@ -1,0 +1,32 @@
+/// Proofs about plain YAML scalars.
+namespace wikid.yaml_core
+
+/// The numbers of the YAML 1.2 core schema, as its table of tag resolutions writes them.
+const NUMBER: str = "^([-+]?(\\.[0-9]+|[0-9]+(\\.[0-9]*)?)([eE][-+]?[0-9]+)?|0o[0-7]+|0x[0-9a-fA-F]+)$$"
+
+test "a scalar is a number exactly when the YAML schema says so" {
+    let number = regex.Matcher.compile(NUMBER, regex.CompileOptions {})?
+    wikid.proof.lists(10, 5) { picks =>
+        let s = wikid.proof.spell(["0", "7", "9", "x", "o", ".", "e", "-", "+", "f"], picks)
+        s.is_empty() || is_string(s) != regex.is_match(number, s)
+    }.check()
+}
+
+test "names of values count in three spellings" {
+    for name in ["null", "true", "false", ".nan", ".inf", "-.inf", "+.inf"] {
+        let sign: u64 = if name.starts_with("-") || name.starts_with("+") { 1 } else { 0 }
+        let dot: u64 = if name.contains(".") { 1 } else { 0 }
+        let word: str = name[sign + dot..].clone()
+        let first: str = std.text.upper(word[..1])
+        let shown: Vec<str> = [word.clone(), "$first${word[1..]}", std.text.upper(word)]
+        if word == "nan" { shown[1] = "NaN" }
+        wikid.proof.combinations(Vec.filled(word.len(), 2)) { picks =>
+            let spelled = ""
+            for i in 0..picks.len() {
+                spelled.push(if picks[i] == 1 { std.text.upper(word[i..i + 1]) } else { word[i..i + 1].clone() })
+            }
+            is_string("${name[..sign + dot]}$spelled") != shown.contains(spelled)
+        }.check()
+    }
+    assert !is_string("") && !is_string("~") && is_string("~~") && is_string("nan") && is_string("-.nan")
+}

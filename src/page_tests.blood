@@ -1,0 +1,132 @@
+/// Proofs about new pages.
+namespace wikid.page
+
+test "a slug spells the letters and joins the words" {
+    let symbols: [str; 11] = ["a", "Z", "9", "Ä", "ß", "é", "-", " ", "!", "\u{301}", "日"]
+    // Nothing for a combining accent, a hyphen for everything that isn't a letter.
+    let spelled: [str; 11] = ["a", "z", "9", "ae", "ss", "e", "-", "-", "-", "", "-"]
+    wikid.proof.lists(11, 3) { picks =>
+        let words: Vec<str> = []
+        for word in wikid.proof.spell(spelled, picks).split("-") { if !word.is_empty() { words.push(word.clone()) } }
+        let want = if words.is_empty() { "entry" } else { std.text.join(words, "-") }
+        let slug = slugify(wikid.proof.spell(symbols, picks))
+        slug == want && slugify(slug) == slug
+    }.check()
+}
+
+test "combining accents vanish and other signs separate" {
+    for c in 0x2f0..0x380 {
+        let text = "a"
+        text.push_char(std.text.Char(c.to_u32()))
+        assert slugify("${text}b") == if c >= 0x300 && c < 0x370 { "ab" } else { "a-b" }
+    }
+}
+
+test "a relation names a known kind and a slug" {
+    let starts: [str; 8] = ["supersedes:", "contradicts:", "supports:", "extends:", "related:", "Related:", "other:", ""]
+    let slugs: [str; 3] = ["", "a/b", ":"]
+    wikid.proof.combinations([8, 3, 8, 3]) { picks =>
+        let is_valid = picks[0] < 5 && picks[1] > 0 && picks[2] < 5 && picks[3] > 0
+        let given: Vec<str> = ["${starts[picks[0]]}${slugs[picks[1]]}", "${starts[picks[2]]}${slugs[picks[3]]}"]
+        try {
+            let lists = parse_relations(given)?
+            let count: u64 = 0
+            for list in lists { count += list.len() }
+            is_valid && count == 2 && lists[picks[0]][0] == slugs[picks[1]]
+                && lists[picks[2]][lists[picks[2]].len() - 1] == slugs[picks[3]]
+        } catch {
+            wikid.Failure { exit, .. } => !is_valid && exit == wikid.EXIT_USAGE,
+        }
+    }.check()
+}
+
+/// The path of the page that `o` creates, or why it is refused.
+priv fn outcome(c: wikid.contract.Contract, o: Options) -> str needs { std.sys.Fs, std.sys.Clock } {
+    try {
+        let v = create(c, o)?
+        wikid.chronology.text_at(v, "path")
+    } catch {
+        wikid.Failure { message, exit, .. } => "$exit $message",
+    }
+}
+
+priv fn options(kind: str, title: str) -> Options {
+    Options { kind: kind.clone(), title: title.clone(), slug: .None, status: "draft", date: .None, sources: [], relations: [], dry_run: false }
+}
+
+test "every new page passes lint and says what it was told" {
+    let kinds: [str; 4] = ["concept", "decision", "guide", "research"]
+    let titles: [str; 4] = ["Plain", "A: \"quoted\" # title", "Größe & Maß", "-"]
+    let slugs: [str; 4] = ["plain", "a-quoted-title", "groesse-mass", "entry"]
+    let states: [str; 3] = ["draft", "in work: yes", "true"]
+    for picks in wikid.proof.every([4, 4, 3, 2, 2, 2]) {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+            wikid.repo.put("wikid.config.json", wikid.repo.config().replace("[\"PRODUCT.md\"]", "[]"))?
+            let c = wikid.contract.load(.Some(wikid.repo.CONFIG))?
+            wikid.repo.put("wiki/SCHEMA.md", "# Schema\n")?
+            wikid.repo.put("wiki/index.md", c.render_index("Map"))?
+            wikid.repo.put("wiki/concepts/target.md", wikid.repo.page("concept", "Target"))?
+            let o = options(kinds[picks[0]], " ${titles[picks[1]]} ")
+            o.status = states[picks[2]].clone()
+            if picks[3] == 1 { o.relations = ["extends:concepts/target"] }
+            if picks[4] == 1 { o.sources = ["concepts/target"] }
+            o.dry_run = picks[5] == 1
+            let day = if picks[0] % 2 == 1 { "1970-01-01-" } else { "" }
+            let folder = ["concepts", "decisions", "guides", "research"][picks[0]]
+            let slug = "$folder/$day${slugs[picks[1]]}"
+            let v = create(c, o)?
+            let start = "{\"dryRun\":${o.dry_run},\"path\":\"wiki/$slug.md\",\"slug\":\"$slug\",\"written\":${!o.dry_run}"
+            wikid.proof.check(v.encode().starts_with(start) && v.get_view("content").is_some() == o.dry_run, picks)
+            let text = if o.dry_run { wikid.chronology.text_at(v, "content") } else { wikid.files.read("/repo/wiki/$slug.md") ?? "" }
+            assert wikid.files.exists("/repo/wiki/$slug.md") != o.dry_run
+            let parts = wikid.frontmatter.split(text)
+            let m = wikid.frontmatter.parse(text[parts.yaml_from..parts.yaml_to])
+            let sources: Vec<str> = if picks[0] != 2 { o.sources.clone() } else { [] }
+            let extends: Vec<str> = if picks[3] == 1 { ["concepts/target"] } else { [] }
+            let holds = m.text("title") == .Some(titles[picks[1]].clone()) && m.text("status") == .Some(o.status.clone())
+                && m.text("type") == .Some(o.kind.clone()) && m.text("created") == .Some("1970-01-01") && m.text("updated") == .Some("1970-01-01")
+                && m.list("sources") == sources && m.relation("extends") == extends && m.relation("related").is_empty()
+                && wikid.frontmatter.title(text[parts.body_from..], "") == titles[picks[1]] && !text.contains("{{")
+            wikid.proof.check(holds, picks)
+            wikid.repo.put("wiki/$slug.md", text)?
+            let r = wikid.lint.run(c)
+            wikid.proof.expect(r.findings.is_empty(), "$picks: ${r.to_text()}")
+        }
+    }
+}
+
+test "a page keeps its given name and date, and never replaces another" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let c = wikid.repo.load()?
+        let o = options("decision", "Any")
+        o.date = .Some("2026-02-28")
+        o.slug = .Some("My Name")
+        assert outcome(c, o) == "wiki/decisions/2026-02-28-my-name.md"
+        assert outcome(c, o) == "73 wiki/decisions/2026-02-28-my-name.md already exists"
+        o.dry_run = true
+        assert outcome(c, o).starts_with("73 ")
+        o.slug = .Some("2026-02-28-twice")
+        assert outcome(c, o) == "wiki/decisions/2026-02-28-twice.md"
+        o.slug = .Some("2026-02-27-other")
+        assert outcome(c, o) == "wiki/decisions/2026-02-28-2026-02-27-other.md"
+    }
+}
+
+test "wrong input creates nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        wikid.repo.put("wikid.config.json", wikid.repo.config().replace("\"concept\": {", "\"zebra\": {"))?
+        let other = wikid.contract.load(.Some(wikid.repo.CONFIG))?
+        assert outcome(other, options("note", "T")) == "64 unknown page type \"note\" (allowed: decision, guide, research, zebra)"
+        let c = wikid.repo.load()?
+        for title in ["", " ", "a\nb"] { assert outcome(c, options("concept", title)) == "64 --title must be one line of text" }
+        for date in ["2026-02-29", "2026-13-01", "today", "", "2026-1-1"] {
+            let o = options("concept", "T")
+            o.date = .Some(date.clone())
+            assert outcome(c, o) == "64 --date must be a real YYYY-MM-DD date"
+        }
+        let o = options("concept", "T")
+        o.relations = ["friend:x"]
+        assert outcome(c, o) == "64 --relation must be kind:slug, where kind is one of supersedes, contradicts, supports, extends, related; got \"friend:x\""
+        assert !wikid.files.exists("/repo/wiki")
+    }
+}

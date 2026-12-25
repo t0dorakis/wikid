@@ -1,0 +1,171 @@
+/// Proofs about whole command lines, from the arguments to the text and the exit code.
+namespace wikid
+
+/// Runs one command line in `/repo` and returns its JSON answer with the exit code.
+priv fn ask(args: Vec<str>) -> (std.json.Value, u8)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    let line: Vec<str> = ["--json"]
+    for a in args { line.push(a.clone()) }
+    let (text, code) = answer(line)
+    (std.json.Value.parse(text) catch { std.json.Bad { .. } => .Str(text) }, code)
+}
+
+priv fn paths(v: std.json.Value, key: str) -> Set<str> {
+    let out: Set<str> = Set.new()
+    if v.get_view(key) is .Some(list) {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(one) { let _ = out.insert(chronology.text_at(one, "path")) }
+        }
+    }
+    out
+}
+
+/// What the commands should have done so far.
+priv struct Model { is_started: bool, pages: Set<str>, events: u64 }
+
+const ACTIONS: u64 = 8
+
+/// Runs one action against the program and the model, and compares every answer.
+priv fn step(mut m: Model, action: u64) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks, std.sys.Clock.TestControl } {
+    std.sys.Clock.Test.advance(std.time.seconds(1))
+    // Every command but `init` works without a wiki, because the configuration names all folders.
+    match action {
+        0 => {
+            let (_, code) = ask(["init"])
+            let want: u8 = if m.is_started || m.pages.len() > 0 || m.events > 0 { 73 } else { 0 }
+            if want == 0 { m.is_started = true }
+            code == want
+        },
+        1 | 2 => {
+            let path = if action == 1 { "wiki/concepts/needle.md" } else { "wiki/concepts/other.md" }
+            let title = if action == 1 { "Needle" } else { "Other" }
+            let (v, code) = ask(["new", "--type", "concept", "--title", title])
+            if m.pages.contains_str(path) { return code == 73 }
+            let _ = m.pages.insert(path.clone())
+            code == 0 && chronology.text_at(v, "path") == path
+        },
+        3 => {
+            let (_, code) = ask(["new", "--type", "guide", "--title", "Needle", "--dry-run"])
+            code == 0
+        },
+        4 => {
+            m.events += 1
+            let (_, code) = ask(["log", "new", "--kind", "needle", "--summary", "needle"])
+            code == 0
+        },
+        5 => {
+            let (v, code) = ask(["find", "needle"])
+            let want: Set<str> = Set.new()
+            if m.pages.contains_str("wiki/concepts/needle.md") { let _ = want.insert("wiki/concepts/needle.md") }
+            let found = paths(v, "results")
+            code == 0 && found.len() == want.len() && (want.len() == 0 || found.contains_str("wiki/concepts/needle.md"))
+        },
+        6 => {
+            let (v, code) = ask(["catalog"])
+            let (list, listed) = ask(["log", "list", "--limit", "9"])
+            let found = paths(v, "pages")
+            for p in m.pages.items_view() { if !found.contains_str(p) { return false } }
+            code == 0 && found.len() == m.pages.len() && listed == 0
+                && (list.get("count") ?? std.json.Value.Null).as_u64() == .Some(m.events)
+        },
+        _ => {
+            let (_, code) = ask(["lint"])
+            code == if m.is_started { 0 } else { 1 }
+        },
+    }
+}
+
+test "every sequence of four commands does what a simple model does" {
+    for picks in proof.every([ACTIONS, ACTIONS, ACTIONS, ACTIONS]) {
+        provide { std.sys.MemFs, std.sys.Fs.InRepo, std.sys.Clock.Test, std.sys.Process.Test, std.tasks.PoolTasks } {
+            repo.put("wikid.config.json", scaffold.STARTER_CONFIG)?
+            let m = Model { is_started: false, pages: Set.new(), events: 0 }
+            for action in picks { proof.check(step(mut m, action), picks) }
+        }
+    }
+}
+
+test "every wrong command line is a usage error in the wanted format" {
+    let lines: [str; 20] = [
+        "", "nope", "find", "find a b", "find x --limit", "find x --limit -1", "find x --limit 0", "find x --offset -1", "find x --nope",
+        "log", "log:new", "catalog --query x", "new --type concept", "new --title x", "read", "read ../secret", "read x --limit 0", "find -- --config", "orient x", "find x --format",
+    ]
+    for i in 0..20 {
+        for format in ["", "--json", "--format json", "--format=json", "--format yaml"] {
+            provide { std.sys.MemFs, std.sys.Fs.InRepo, std.sys.Clock.Fixed, std.sys.Process.Test, std.tasks.PoolTasks } {
+                repo.put("wikid.config.json", scaffold.STARTER_CONFIG)?
+                let args: Vec<str> = []
+                for a in "$format ${lines[i]}".split(" ") { if a != "" { args.push(a.clone()) } }
+                let (text, code) = answer(args)
+                // After `--`, a flag is a word to search for.
+                if lines[i] == "find -- --config" {
+                    assert code == 0 && text.contains("--config")
+                    continue
+                }
+                let is_json = format.contains("json")
+                if code != 64 || !text.contains("WIKID_USAGE") || text.starts_with("{") != is_json {
+                    std.test.fail_msg("$format ${lines[i]}: $code $text")
+                }
+            }
+        }
+    }
+}
+
+test "help and version need no configuration" {
+    for line in ["--help", "find --help", "log new --help", "--version"] {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Process.Test, std.tasks.PoolTasks } {
+            let (text, code) = answer(line.split(" "))
+            assert code == 0 && text.contains(if line == "--version" { VERSION } else { "Usage" })
+        }
+    }
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Process.Test, std.tasks.PoolTasks } {
+        let (text, code) = answer(["lint", "--json"])
+        assert code == 64 && text.contains("wikid init")
+    }
+}
+
+test "every command passes its arguments on" {
+    provide { std.sys.MemFs, std.sys.Fs.InRepo, std.sys.Clock.Fixed, std.sys.Process.Test, std.tasks.PoolTasks } {
+        repo.put("wikid.config.json", scaffold.STARTER_CONFIG)?
+        let steps: [(str, u8, str); 13] = [
+            ("init --title Map --dry-run", 0, "\"dryRun\":true"),
+            ("init --title Map", 0, "\"written\":true"),
+            ("read wiki/index.md --offset 2 --limit 3", 0, "\"offset\":2,\"endOffset\":5,\"nextOffset\":5,\"content\":\"Map\""),
+            ("new --type research --title T --slug s --status open --date 2026-01-02 --source guides/a --source guides/b --relation extends:guides/c --dry-run", 0,
+                "title: \\\"T\\\"\\ntype: research\\ncreated: 2026-01-02\\nupdated: 2026-01-02\\nstatus: open\\nimmutable: false\\nrelations:\\n  supersedes: []\\n  contradicts: []\\n  supports: []\\n  extends:\\n    - \\\"guides/c\\\"\\n  related: []\\nsources:\\n  - \\\"guides/a\\\"\\n  - \\\"guides/b\\\"\\n---"),
+            ("new --type concept --title Needle --status open --source guides/a --relation related:guides/a", 0, "wiki/concepts/needle.md"),
+            ("new --type guide --title Needle --slug a", 0, "wiki/guides/a.md"),
+            ("find needle --limit 1 --offset 1 --type concept --status open", 0, "\"totalMatches\":1,\"offset\":1,\"limit\":1"),
+            ("find needle --limit 1", 0, "\"followUp\":\"wikid find needle --limit 1 --offset 1\""),
+            ("catalog --type concept --status open --source guides/a --relation related:guides/a --limit 3", 0, "\"count\":1"),
+            ("orient", 0, "\"find\":\"wikid find"),
+            ("log new --kind k --summary s --file a:b --issue o/r#1", 0, "1970-01-01-000000-k-s.jsonl"),
+            ("log list --limit 1", 0, "\"count\":1"),
+            ("lint", 0, "\"errors\":0"),
+        ]
+        for (line, want, part) in steps {
+            let (v, code) = ask(line.split(" "))
+            if code != want || !v.encode().contains(part) { std.test.fail_msg("$line: $code ${v.encode()}") }
+        }
+        repo.put("wiki/stray.md", "x")?
+        let (v, code) = ask(["lint"])
+        assert code == 1 && chronology.text_at(v, "code") == "WIKID_LINT_FAILED" && chronology.text_at(v, "message").contains("1 error(s), 0 warning(s) across 2 page(s).")
+        assert v.encode().ends_with("\"retryable\":false}")
+    }
+}
+
+test "a page with Windows line endings counts like any other" {
+    provide { std.sys.MemFs, std.sys.Fs.InRepo, std.sys.Clock.Fixed, std.sys.Process.Test, std.tasks.PoolTasks } {
+        repo.put("wikid.config.json", scaffold.STARTER_CONFIG)?
+        let _ = ask(["init"])
+        repo.put("wiki/guides/a.md", repo.page("guide", "Needle"))?
+        let (plain, _) = ask(["find", "needle"])
+        let (listed, _) = ask(["catalog"])
+        repo.put("wiki/guides/a.md", repo.page("guide", "Needle").replace("\n", "\r\n"))?
+        let (windows, _) = ask(["find", "needle"])
+        let (again, _) = ask(["catalog"])
+        assert plain.encode() == windows.encode() && listed.encode() == again.encode() && paths(plain, "results").len() == 1
+        let (_, code) = ask(["lint"])
+        assert code == 0
+    }
+}

@@ -137,7 +137,10 @@ WIKID=$PWD/wikid RG=$(which rg) node bench/compare.mjs /tmp/bench-wiki
 blood check
 blood test
 blood lint
+node tools/mutate.mjs find
 ```
+
+The tests are bounded proofs. Each one checks a rule for every case of a finite space, for example all command sequences up to a fixed length. `tools/mutate.mjs` plants mistakes in a module, one at a time, and shows which ones the tests miss.
 
 `tools/gen-unicode.mjs` writes `src/unicode_tables.blood`.
 

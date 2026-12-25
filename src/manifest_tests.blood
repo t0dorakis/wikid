@@ -1,0 +1,148 @@
+/// Proofs about manifests: which lines describe a file, and which date counts.
+namespace wikid.manifest
+
+/// Whether an `ä` has no letter and no dot next to it.
+priv fn stands_alone(picks: [u64]) -> bool {
+    for i in 0..picks.len() {
+        if picks[i] == 5 && (i == 0 || picks[i - 1] >= 2) && (i + 1 == picks.len() || picks[i + 1] >= 2) { return true }
+    }
+    false
+}
+
+test "a file is mentioned only by its whole name" {
+    let symbols: [str; 6] = ["a", ".", "/", " ", "\"", "ä"]
+    wikid.proof.lists(6, 6) { picks =>
+        let line = wikid.proof.spell(symbols, picks)
+        // Names are what is left between the characters that no name holds.
+        let names = line.replace("/", " ").replace("\"", " ").replace("ä", " ").split(" ")
+        mentions(line, "a.a") == names.contains("a.a") && mentions(line, "a") == names.contains("a")
+            && mentions(line, "ä") == stands_alone(picks) && !mentions(line, "")
+    }.check()
+}
+
+priv fn item(path: str, text: str, from: u64) -> wikid.corpus.Item {
+    wikid.corpus.Item {
+        path: path.clone(), kind: "thread", title: "", status: .None, updated: .None, summary: "", headings: "",
+        body: .None, sources: [wikid.corpus.Source { path: path.clone(), text: text.clone(), from }], page: .None,
+        collection: .Some("threads/x"), wants_git_date: false,
+    }
+}
+
+/// One entry of a list, by the layout `shape`, naming `file`.
+priv fn yaml_entry(shape: u64, file: str) -> str {
+    match shape {
+        0 => "- file: $file",
+        1 => "- file: $file\n  note: one",
+        3 => "-\n  file: $file",
+        4 => "- \n  file: $file",
+        2 => "- note: two\n  file: $file\n  tags:\n    - deep",
+        _ => "-\t$file",
+    }
+}
+
+priv fn json_entry(shape: u64, file: str) -> str {
+    match shape {
+        0 => "  { \"file\": \"$file\" },",
+        1 => "  {\n    \"file\": \"$file\",\n    \"note\": \"one\"\n  },",
+        2 => "  {\n    \"tags\": { \"a\": 1 },\n    \"file\": \"$file\"\n  },",
+        _ => "  { \"note\": 1,\n    \"file\": \"$file\" },",
+    }
+}
+
+/// The lines of `text`, or as many empty ones.
+priv fn kept(text: str, keep: bool) -> str {
+    if keep { text.clone() } else { "\n".repeat(std.bytes.count_byte(text, '\n')) }
+}
+
+/// Every layout of three entries, with and without a header, where any of them names the file.
+priv fn keeps_whole_entries(entry: (u64, str) -> str, open: str, close: str) -> wikid.proof.Verdict {
+    let spelled: [str; 4] = ["other.png", "a.png", "my-a.png", "threads/x/m/a.png"]
+    wikid.proof.combinations([6, 6, 6, 4, 4, 4]) { picks =>
+        let text = open.clone()
+        let want = kept(open, false)
+        for i in 0..3 {
+            let one = entry(picks[i], spelled[picks[i + 3]])
+            text.push(one)
+            text.push("\n")
+            want.push(kept(one, picks[i + 3] % 2 == 1))
+            want.push("\n")
+        }
+        text.push(close)
+        want.push(kept(close, false))
+        let found = excerpt("threads/x/m/a.png", item("threads/x/m/manifest", text, 0))
+        let is_named = picks[3] % 2 == 1 || picks[4] % 2 == 1 || picks[5] % 2 == 1
+        if found is .Some(s) { is_named && s.text == want && s.from == 0 } else { !is_named }
+    }
+}
+
+test "a manifest gives whole list entries and keeps the line numbers" {
+    keeps_whole_entries({ shape, file => yaml_entry(shape, file) }, "files:\n", "").check()
+    keeps_whole_entries({ shape, file => yaml_entry(shape, file) }, "", "").check()
+}
+
+test "a manifest gives whole objects and keeps the line numbers" {
+    keeps_whole_entries({ shape, file => json_entry(shape, file) }, "[\n", "]\n").check()
+    keeps_whole_entries({ shape, file => json_entry(shape, file) }, "", "").check()
+}
+
+test "a manifest may name a file from its folder, its thread or the repository" {
+    let text = "head a.png\n---\nsee a.png\nsee m/a.png\nsee threads/x/m/a.png\nsee x/m/a.png\nsee b.png"
+    let found = excerpt("threads/x/m/a.png", item("threads/x/m/notes-manifest.md", text, 15))
+    // The name in the last of many header lines doesn't count.
+    assert excerpt("threads/x/m/a.png", item("threads/x/m/manifest.md", "\n\n\n\n\n\na.png\nb", 12)).is_none()
+    assert found is .Some(s) && s.text == "\n\nsee a.png\nsee m/a.png\nsee threads/x/m/a.png\nsee x/m/a.png\n"
+}
+
+test "a date counts after its name, a separator and nothing else" {
+    let before: [(str, bool); 7] = [("", true), (" ", true), ("{", true), (",", true), ("\"", true), ("x", false), ("-", false)]
+    let after: [(str, bool); 7] = [(":", true), (": ", true), ("\": \"", true), (" = '", true), ("", false), (" ", false), ("s: ", false)]
+    let dates: [(str, str); 15] = [
+        ("2026-01-02", "2026-01-02"), ("2026-01-02T03:04Z", "2026-01-02T03:04Z"), ("2026-01-02T03:04Z, more", "2026-01-02T03:04Z"),
+        ("2026-01-02T", "2026-01-02"), ("2026-01-02 03:04", "2026-01-02"), ("2026-1-2", ""), ("26-01-02", ""),
+        ("", ""), ("2026-01-02T3", "2026-01-02T3"), ("2026-01-02T3 x", "2026-01-02T3"), ("2026-01-02T, x", "2026-01-02"), ("2026-01-02T3\"}", "2026-01-02T3"), ("2026-01-02T3}", "2026-01-02T3"), ("2026-01-02T3'", "2026-01-02T3"), ("2026-01-02T34 x", "2026-01-02T34"),
+    ]
+    wikid.proof.combinations([7, 7, 15, 3]) { picks =>
+        let name: str = ["updated", "Date", "CREATED"][picks[3]]
+        let is_dated = before[picks[0]].1 && after[picks[1]].1 && !dates[picks[2]].1.is_empty()
+        let want: Option<str> = if is_dated { .Some(dates[picks[2]].1.clone()) } else { .None }
+        date_in("note\n${before[picks[0]].0}$name${after[picks[1]].0}${dates[picks[2]].0}") == want
+    }.check()
+}
+
+test "a name without a date doesn't hide the next one" {
+    for name in ["updated", "date", "created"] {
+        for start in ["x$name ", "$name ", "$name: soon, ", "$name: 2026-1-1 ", "$name$name "] {
+            assert date_in("$start$name: 2026-01-02") == .Some("2026-01-02")
+        }
+    }
+}
+
+test "an update beats a date, and a date beats a creation" {
+    let names: [str; 4] = ["note", "created", "date", "updated"]
+    wikid.proof.combinations([4, 4, 4]) { picks =>
+        let text = ""
+        let best: u64 = 0
+        let want: Option<str> = .None
+        for i in 0..3 {
+            text.push("${names[picks[i]]}: 2026-01-0${i + 1}\n")
+            if picks[i] > best {
+                best = picks[i]
+                want = .Some("2026-01-0${i + 1}")
+            }
+        }
+        date_in(text) == want
+    }.check()
+}
+
+test "a date is ten characters of the right kind" {
+    let date = "2026-01-02"
+    for i in 0..10 {
+        for byte in 32..127 {
+            let changed: Vec<u8> = []
+            for k in 0..10 { changed.push(if k == i { byte.to_u8() } else { date.byte(k) }) }
+            let is_right = if i == 4 || i == 7 { byte == 45 } else { byte >= 48 && byte < 58 }
+            assert is_date_at(changed, 0) == is_right
+        }
+    }
+    assert !is_date_at(date, 1) && is_date_at("x$date", 1) && !is_date_at("2026-01-0", 0)
+}

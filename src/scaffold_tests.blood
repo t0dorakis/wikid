@@ -1,0 +1,74 @@
+/// Proofs about `init`.
+namespace wikid.scaffold
+
+/// Every file of the repository and its text.
+priv fn snapshot() -> str needs { std.sys.Fs } {
+    let w = wikid.files.Walk { root: "/repo", covered: ["/repo"] }
+    w.enter("/repo")
+    let out = ""
+    for path in w.files { out.push("$path\n${wikid.files.read(path) ?? "?"}\n") }
+    out
+}
+
+test "init writes exactly the files it lists, and a dry run writes none" {
+    let attributes: [str; 5] = ["", "*.md text", "*.md text\n", "wiki/log/**.jsonl linguist-generated=true\n", "a\nwiki/log/**.jsonl linguist-generated=true"]
+    let rule = "# One file per wiki event. GitHub folds them in diffs.\nwiki/log/**.jsonl linguist-generated=true\n"
+    let merged: [str; 5] = [rule, "*.md text\n$rule", "*.md text\n$rule", attributes[3].clone(), attributes[4].clone()]
+    for picks in wikid.proof.every([5, 2, 2, 2]) {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+            let is_dry = picks[1] == 1
+            let has_log = picks[2] == 0
+            let title: Option<str> = if picks[3] == 1 { .Some("My map") } else { .None }
+            let text = STARTER_CONFIG.replace("\"enabled\": true", "\"enabled\": $has_log")
+            wikid.repo.put("wikid.config.json", text)?
+            if attributes[picks[0]] != "" { wikid.repo.put(".gitattributes", attributes[picks[0]])? }
+            let before = snapshot()
+            let v = run(.Some(wikid.repo.CONFIG), title, is_dry)?
+            let folders: Vec<str> = ["concepts", "decisions", "guides", "log", "research", "threads", "visualizations"]
+            let files: Vec<str> = ["wiki/index.md", "wiki/SCHEMA.md"]
+            for f in folders { if has_log || f != "log" { files.push("wiki/$f/.gitkeep") } }
+            if has_log { files.push(".gitattributes") }
+            let start = "{\"dryRun\":$is_dry,\"path\":\"wiki\",\"files\":${wikid.output.strings(files).encode()},\"written\":${!is_dry}}"
+            wikid.proof.check(v.encode() == start, picks)
+            if is_dry {
+                assert snapshot() == before
+                continue
+            }
+            for f in files { assert wikid.files.is_file("/repo/$f") }
+            let c = wikid.contract.load(.Some(wikid.repo.CONFIG))?
+            let r = wikid.lint.run(c)
+            assert r.findings.is_empty() && r.pages == 0
+            assert wikid.files.read("/repo/wiki/index.md") is .Some(index) && index.starts_with("# ${title ?? "Knowledge Wiki"}\n")
+            let want = if has_log { merged[picks[0]].clone() } else { attributes[picks[0]].clone() }
+            wikid.proof.check((wikid.files.read("/repo/.gitattributes") ?? "") == want, picks)
+            let code: u8 = 0
+            try { let _ = run(.Some(wikid.repo.CONFIG), .None, is_dry)? } catch { wikid.Failure { exit, .. } => { code = exit } }
+            assert code == wikid.EXIT_CONFLICT
+        }
+    }
+}
+
+test "init without a configuration writes the starter one first" {
+    for picks in wikid.proof.every([2, 2]) {
+        provide { std.sys.MemFs, std.sys.Fs.InRepo } {
+            let (is_dry, has_config) = (picks[0] == 1, picks[1] == 1)
+            std.sys.Fs.make_dir_all("/repo")?
+            let kept = STARTER_CONFIG.replace("my-project", "kept")
+            if has_config { wikid.repo.put("wikid.config.json", kept)? }
+            let v = run(.None, .None, is_dry)?
+            wikid.proof.check(v.encode().contains("\"files\":[\"wikid.config.json\",\"wiki/index.md\",") != has_config, picks)
+            let want: Option<str> = if has_config { .Some(kept) } else if is_dry { .None } else { .Some(STARTER_CONFIG.clone()) }
+            wikid.proof.check(wikid.files.read("/repo/wikid.config.json") == want && wikid.files.exists("/repo/wiki") != is_dry, picks)
+        }
+    }
+}
+
+test "attributes that aren't text stop init" {
+    provide { std.sys.MemFs } {
+        wikid.repo.put("wikid.config.json", STARTER_CONFIG)?
+        std.sys.Fs.write("/repo/.gitattributes", [0xff])?
+        let code: u8 = 0
+        try { let _ = run(.Some(wikid.repo.CONFIG), .None, false)? } catch { wikid.Failure { exit, .. } => { code = exit } }
+        assert code == 1 && std.sys.Fs.read("/repo/.gitattributes")? == [0xff]
+    }
+}

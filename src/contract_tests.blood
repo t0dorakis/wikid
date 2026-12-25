@@ -1,0 +1,276 @@
+/// Proofs about paths and names.
+namespace wikid.contract
+
+test "a path is safe exactly when all its parts are" {
+    wikid.proof.lists(5, 7) { picks =>
+        let path = wikid.proof.spell(["a", "/", ".", "\\", "\n"], picks)
+        let is_plain = true
+        for part in path.split("/") {
+            if part == "" || part == "." || part == ".." || part.contains("\\") || part.contains("\n") { is_plain = false }
+        }
+        is_safe_path(path) == is_plain
+    }.check()
+}
+
+test "a kebab name is lowercase words between single hyphens" {
+    wikid.proof.lists(5, 7) { picks =>
+        let name = wikid.proof.spell(["a", "7", "-", "A", "_"], picks)
+        let is_plain = !name.is_empty() && name.byte(0) == 'a'
+        for part in name.split("-") { if part == "" || part.contains("A") || part.contains("_") { is_plain = false } }
+        is_kebab(name) == is_plain
+    }.check()
+}
+
+test "a path lies below another exactly when it adds folders" {
+    let parts: [str; 2] = ["a", "ab"]
+    for root in ["/", "C:/"] {
+        // The first choice says how many parts belong to the base.
+        wikid.proof.combinations([5, 5, 2, 2, 2, 2, 2]) { picks =>
+            let (shared, more) = (picks[0], picks[1])
+            let names: Vec<str> = []
+            for i in 2..7 { names.push(parts[picks[i]].clone()) }
+            let base = "$root${std.text.join(names[..shared].to_vec(), "/")}"
+            let rest = std.text.join(names[shared..std.num.min(shared + more, 5)].to_vec(), "/")
+            let gap = if shared == 0 || rest.is_empty() { "" } else { "/" }
+            let path = "$base$gap$rest"
+            within(base, path) && below(base, path) == rest && within(path, base) == rest.is_empty()
+                && !within("${base}x", path)
+        }.check()
+    }
+}
+
+test "a page belongs to the type of its exact folder" {
+    provide { std.sys.MemFs } {
+        let c = wikid.repo.load()?
+        for t in c.page_types {
+            for start in ["", "x/", "wiki/"] {
+                for more in ["", "/deep", "s"] {
+                    let found = c.type_for("$start${t.folder}$more/a.md")
+                    assert found.is_some() == (start == "" && more == "")
+                    assert found.is_none() || found is .Some(one) && one.name == t.name
+                }
+            }
+            assert c.page_type(t.name) is .Some(one) && one.folder == t.folder
+        }
+        assert c.type_for("a.md").is_none() && c.page_type("concepts").is_none()
+        assert c.document_paths() == ["PRODUCT.md", "wiki/SCHEMA.md"]
+        assert c.folders() == ["concepts", "decisions", "guides", "log", "research", "threads", "visualizations"]
+    }
+}
+
+test "the index links every folder from where it stands" {
+    for index in ["index.md", "map/index.md", "a/b/index.md"] {
+        provide { std.sys.MemFs } {
+            wikid.repo.put("w.json", wikid.repo.config().replace("\"index.md\"", "\"$index\""))?
+            let c = load(.Some("/repo/w.json"))?
+            let up = "../".repeat(index.split("/").len() - 1)
+            let want = "# Title\n\n## Directories\n\n"
+            for folder in c.folders() { want.push("- [$folder/]($up$folder/)\n") }
+            want.push("\n## Root files\n\n- [SCHEMA.md](${up}SCHEMA.md)\n")
+            assert c.render_index("Title") == want
+        }
+    }
+}
+
+/// One change to the configuration that breaks it, and what the message has to say.
+const MISTAKES: [(str, str, str); 27] = [
+    ("\"version\": 1", "\"version\": 2", "version: must be 1"),
+    ("\"name\": \"my-project\"", "\"name\": \"\"", "repository.name: must be a non-empty string"),
+    ("\"root\": \"wiki\"", "\"root\": \"wiki\", \"extra\": 1", "wiki: unknown field \"extra\""),
+    ("\"schema\": \"SCHEMA.md\"", "\"schema\": \"../SCHEMA.md\"", "wiki.schema: must be a safe relative POSIX path"),
+    ("\"index\": \"index.md\"", "\"index\": 7", "wiki.index: must be a non-empty string"),
+    ("[\"PRODUCT.md\"]", "[\"/PRODUCT.md\"]", "repositoryContracts.0: must be a safe relative POSIX path"),
+    ("\"concept\": {", "\"Concept\": {", "pageTypes.Concept: must be lowercase kebab-case"),
+    ("\"folder\": \"concepts\"", "\"folder\": \"a//b\"", "pageTypes.concept.folder: must be a safe relative POSIX path"),
+    ("\"folder\": \"concepts\",\n      \"datePrefix\": false", "\"folder\": \"concepts\",\n      \"datePrefix\": 0", "pageTypes.concept.datePrefix: must be true or false"),
+    ("\"scaffold\": true, \"required\": true", "\"scaffold\": false, \"required\": true", "pageTypes.research.sourceList: required source lists must also be scaffolded"),
+    ("\"Context\", ", "\"Context\", \"Context\", ", "pageTypes.decision.body.requiredSections: required sections must be unique"),
+    ("\"Consequences\"]", "\"Costs\"]", "pageTypes.decision.body.template: template is missing required section ## Costs"),
+    ("\"Consequences\"]", "\"Consequences\", \" \"]", "pageTypes.decision.body.requiredSections: required sections must be non-empty single-line H2 names"),
+    ("# {{title}}", "# {{title}} {{date}}", "pageTypes.decision.body.template: only the {{title}} template variable is supported"),
+    ("\"enabled\": true", "\"enabled\": \"yes\"", "chronology.enabled: must be true or false"),
+    ("\"path\": \"log\"", "\"path\": \"\"", "chronology.path: must be a non-empty string"),
+    ("\"@type\": \"Action\"", "\"@type\": null", "chronology.vocabulary.@type: must be a non-empty string"),
+    ("\"@context\": \"https://schema.org\", ", "", "chronology.vocabulary.@context: is required"),
+    ("\"threads\": \"threads\"", "\"threads\": \".\"", "artifacts.threads: must be a safe relative POSIX path"),
+    ("\"visualizations\": \"visualizations\"", "\"visualisations\": \"visualizations\"", "artifacts.visualizations: must be a non-empty string"),
+    ("\"id\": \"guides\"", "\"id\": \"decisions\"", "orient.sections.1.id: orientation section ids must be unique"),
+    ("\"id\": \"guides\"", "\"id\": \"Guides\"", "orient.sections.1.id: must be lowercase kebab-case"),
+    ("\"pageType\": \"guide\"", "\"pageType\": \"note\"", "orient.sections.1.pageType: unknown page type \"note\""),
+    ("\"pageType\": \"decision\", \"limit\": 5", "\"pageType\": \"decision\", \"limit\": 0", "orient.sections.0.limit: must be a whole number from 1 to 100"),
+    ("\"pageType\": \"decision\", \"limit\": 5", "\"pageType\": \"decision\", \"limit\": 101", "orient.sections.0.limit: must be a whole number from 1 to 100"),
+    ("\"includeArtifacts\": true", "\"includeArtifacts\": []", "orient.includeArtifacts: must be true or false"),
+    ("\"orient\": {", "\"orientation\": {}, \"orient\": {", "config: unknown field \"orientation\""),
+]
+
+/// Why the configuration `text` is refused, or nothing.
+priv fn refusal(text: str) -> str needs { std.sys.Fs } {
+    try { let _ = parse(text, "/repo/w.json")? } catch {
+        wikid.Failure { message, exit, .. } => return if exit == wikid.EXIT_USAGE { message } else { "exit $exit" },
+    }
+    ""
+}
+
+test "every mistake in the configuration is named, alone and next to every other" {
+    for picks in wikid.proof.every([27, 27]) {
+        if picks[0] > picks[1] { continue }
+        let (first, second) = (MISTAKES[picks[0]], MISTAKES[picks[1]])
+        let text = wikid.repo.config().replace(first.0, first.1)
+        // Two changes to the same place can't stand together. A new name shows in later messages,
+        // and a log that is neither on nor off isn't read any further.
+        if picks[0] == 6 && (picks[1] == 7 || picks[1] == 8) || picks[0] == 14 && picks[1] > 14 && picks[1] < 18 { continue }
+        if picks[0] != picks[1] && !text.contains(second.0) { continue }
+        if picks[0] != picks[1] { text = text.replace(second.0, second.1) }
+        provide { std.sys.MemFs } {
+            let message = refusal(text)
+            let count = message.split("; ").len() - if picks.contains(19) { 1 } else { 0 }
+            let want: u64 = if picks[0] == picks[1] { 1 } else { 2 }
+            let holds = message.starts_with("invalid /repo/w.json: ") && message.contains(first.2)
+                && message.contains(second.2) && count == want
+            wikid.proof.expect(holds, "$picks: $message")
+        }
+    }
+}
+
+test "a value of the wrong shape is named once" {
+    for (from, to, want) in [
+        ("\"chronology\": {", "\"chronology\": 7, \"x\": {", "config: unknown field \"x\"; chronology: must be an object"),
+        ("\"guide\": {", "\"guide\": 7, \"other\": {", "pageTypes.guide: must be an object; orient.sections.1.pageType: unknown page type \"guide\""),
+        ("\"pageTypes\": {", "\"pageTypes\": [], \"x\": {", "config: unknown field \"x\"; pageTypes: must be an object; orient.sections.0.pageType: unknown page type \"decision\"; orient.sections.1.pageType: unknown page type \"guide\""),
+        ("\"pageTypes\": {", "\"pageTypes\": {}, \"x\": {", "config: unknown field \"x\"; pageTypes: must define at least one page type; orient.sections.0.pageType: unknown page type \"decision\"; orient.sections.1.pageType: unknown page type \"guide\""),
+        ("\"scaffold\": true, \"required\": true", "\"scaffold\": true, \"required\": 1", "pageTypes.research.sourceList.required: must be true or false"),
+        ("\"scaffold\": false, \"required\": false", "\"scaffold\": false, \"required\": 1", "pageTypes.guide.sourceList.required: must be true or false"),
+        ("[\"PRODUCT.md\"]", "7", "repositoryContracts: must be a list"),
+        ("\"concept\": {", "\"concept\": 7, \"Zed\": {", "pageTypes.concept: must be an object; pageTypes.Zed: must be lowercase kebab-case"),
+        ("\"Consequences\"]", "\"Consequences\", \"A\\nB\"]", "pageTypes.decision.body.requiredSections: required sections must be non-empty single-line H2 names"),
+        ("\"Consequences\"]", "\"Consequences\", \"A\\rB\"]", "pageTypes.decision.body.requiredSections: required sections must be non-empty single-line H2 names"),
+        ("\"decision\", \"limit\": 5", "\"decision\", \"limit\": \"5\"", "orient.sections.0.limit: must be a whole number from 1 to 100"),
+        ("\"decision\", \"limit\": 5", "\"decision\"", "orient.sections.0.limit: must be a whole number from 1 to 100"),
+    ] {
+        provide { std.sys.MemFs } {
+            let message = refusal(wikid.repo.config().replace(from, to))
+            wikid.proof.expect(message == "invalid /repo/w.json: $want", message)
+        }
+    }
+}
+
+test "values that a configuration may have are accepted" {
+    let changes: [(str, str); 5] = [
+        ("\"limit\": 5", "\"limit\": 100"), ("\"limit\": 5", "\"limit\": 1"), ("\"enabled\": true", "\"enabled\": false"),
+        ("\"version\": 1", "\"$$schema\": \"x\", \"version\": 1"), ("\"datePrefix\": true,", "\"datePrefix\": true, \"mustRemainMutable\": true,"),
+    ]
+    for i in 0..5 {
+        provide { std.sys.MemFs } {
+            let c = parse(wikid.repo.config().replace(changes[i].0, changes[i].1), "/repo/w.json")?
+            assert c.chronology.is_some() == (i != 2) && c.folders().len() == if i == 2 { 6 } else { 7 }
+            assert c.page_types[1].must_remain_mutable == (i == 4) && !c.page_types[0].must_remain_mutable
+            assert c.sections[0].limit == if i == 0 { 100 } else if i == 1 { 1 } else { 5 }
+        }
+    }
+    for text in ["", "[1", "[]", "7"] {
+        provide { std.sys.MemFs } { assert refusal(text) != "" && !refusal(text).starts_with("exit") }
+    }
+}
+
+test "no two places of a wiki overlap" {
+    let places: [str; 7] = ["\"concepts\"", "\"path\": \"log\"", "\"threads\": \"threads\"", "\"visualizations\": \"visualizations\"", "\"SCHEMA.md\"", "\"index.md\"", "\"PRODUCT.md\""]
+    let paths: [(str, str, bool); 6] = [("a", "a", true), ("a", "a/b", true), ("a/b", "a", true), ("a", "ab", false), ("a", "c", false), ("a/b", "a/c", false)]
+    for picks in wikid.proof.every([7, 7, 6]) {
+        if picks[0] >= picks[1] { continue }
+        let (first, second, clash) = paths[picks[2]]
+        let text = wikid.repo.config()
+        for (place, path) in [(picks[0], first.clone()), (picks[1], second.clone())] {
+            // A document counts from the repository, everything else from the wiki.
+            let full = if place == 6 { "wiki/$path" } else { path.clone() }
+            let old = places[place]
+            text = text.replace(old.clone(), "${old[..(std.text.rfind(old[..old.len() - 1], "\"") ?? 0) + 1]}$full\"")
+        }
+        provide { std.sys.MemFs } {
+            let message = refusal(text)
+            wikid.proof.expect(message.contains("overlap") == clash && (message == "") != clash, "$picks: $message")
+        }
+    }
+}
+
+test "no document may be the wiki or hold it" {
+    for (path, holds_wiki) in [("a", true), ("a/wiki", true), ("a/wiki/x.md", false), ("a/w", false), ("b", false)] {
+        provide { std.sys.MemFs } {
+            let text = wikid.repo.config().replace("\"root\": \"wiki\"", "\"root\": \"a/wiki\"").replace("PRODUCT.md", path)
+            assert refusal(text).contains("overlap") == holds_wiki
+        }
+    }
+}
+
+test "a link may not lead a configured path out of its place" {
+    let places: [str; 9] = ["wiki", "wiki/SCHEMA.md", "wiki/index.md", "wiki/concepts", "wiki/guides", "wiki/log", "wiki/threads", "wiki/visualizations", "PRODUCT.md"]
+    for place in places {
+        for target in ["/away", "/repo/wiki2", "/repo/wiki/inside"] {
+            provide { std.sys.MemFs } {
+                std.sys.Fs.make_dir_all("/away")?
+                std.sys.Fs.make_dir_all("/repo/wiki2")?
+                if place != "wiki" { std.sys.Fs.make_dir_all("/repo/wiki/inside")? }
+                if place == "wiki" && target == "/repo/wiki/inside" { continue }
+                std.sys.Fs.symlink(target, "/repo/$place")?
+                // The wiki itself and documents may be anywhere in the repository, the rest only in the wiki.
+                let is_allowed = target == "/repo/wiki/inside" && place != "PRODUCT.md"
+                    || target == "/repo/wiki2" && (place == "wiki" || place == "PRODUCT.md")
+                    || target == "/repo/wiki/inside" && place == "PRODUCT.md"
+                let message = ""
+                try { let _ = wikid.repo.load()? } catch { wikid.Failure { message: m, .. } => { message = m }, _ => ? }
+                if message.contains("resolves outside") == is_allowed { std.test.fail_msg("$place to $target: $message") }
+            }
+        }
+    }
+}
+
+test "the configuration is found from every folder below it, nearest first" {
+    let folders: [str; 4] = ["/", "/a", "/a/b", "/a/b/c"]
+    for picks in wikid.proof.every([2, 2, 2, 2, 4]) {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("/a/b/c")?
+            let want: Option<str> = .None
+            for i in 0..4 {
+                if picks[i] == 0 { continue }
+                let path = std.path.join(folders[i], CONFIG_NAME)
+                std.sys.write_text(path, "{}")?
+                if i <= picks[4] { want = .Some(path) }
+            }
+            wikid.proof.check(above(folders[picks[4]].clone())? == want, picks)
+        }
+    }
+}
+
+test "a given configuration sets the root and stays in the commands" {
+    provide { std.sys.MemFs } {
+        wikid.repo.put("my wiki/w.json", wikid.repo.config())?
+        let c = load(.Some("/repo/my wiki/w.json"))?
+        assert c.root == "/repo/my wiki" && c.command == "wikid --config '/repo/my wiki/w.json'"
+    }
+}
+
+test "without a given configuration the nearest one counts" {
+    provide { std.sys.MemFs, std.sys.Fs.InRepo } {
+        std.sys.Fs.make_dir_all("/repo")?
+        assert discover()?.is_none()
+        std.sys.write_text("/$CONFIG_NAME", wikid.repo.config())?
+        let c = load(.None)?
+        assert c.root == "/" && c.command == "wikid" && c.wiki.absolute == "/wiki"
+        assert c.relative("/wiki/a.md") == "wiki/a.md" && c.wiki_relative("/wiki/a.md") == "a.md"
+        wikid.repo.put(CONFIG_NAME, wikid.repo.config())?
+        assert load(.None)?.root == "/repo"
+    }
+}
+
+test "a missing or unreadable configuration is a usage error" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/broken.json", "{")?
+        std.sys.Fs.write("/binary.json", [0xff, 0xfe])?
+        std.sys.Fs.make_dir_all("/folder.json")?
+        for path in ["", "/none.json", "/broken.json", "/binary.json", "/folder.json"] {
+            let given: Option<str> = if path == "" { .None } else { .Some(path.clone()) }
+            let got: u8 = 0
+            try { let _ = load(given)? } catch { wikid.Failure { exit, .. } => { got = exit } }
+            assert got == wikid.EXIT_USAGE
+        }
+    }
+}

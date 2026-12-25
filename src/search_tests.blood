@@ -1,0 +1,165 @@
+/// Proofs about matching and ranking.
+namespace wikid.search
+
+const LETTERS: [str; 4] = ["a", "B", "ä", "Ä"]
+
+test "a word matches when it is the same, or starts with three or more letters of the query" {
+    // One to three letters of the query, then one to four of the word.
+    wikid.proof.combinations([3, 4, 4, 4, 4, 4, 4, 4, 4]) { picks =>
+        let asked = wikid.proof.spell(LETTERS, picks[2..picks[0] + 3])
+        let word = wikid.proof.spell(LETTERS, picks[5..picks[1] + 6])
+        let q = Query.parse(asked)
+        let small = std.text.lower(word)
+        let start = std.text.lower(asked)
+        let is_match = small == start || (picks[0] == 2 && small.starts_with(start))
+        (q.matches(word) == 1) == is_match && q.terms.len() == 1 && q.terms[0].text == start
+    }.check()
+}
+
+test "a query is its distinct words in lowercase" {
+    let symbols: [str; 5] = ["ab", "AB", "abc", " ", "-"]
+    wikid.proof.lists(5, 6) { picks =>
+        let text = wikid.proof.spell(symbols, picks)
+        let spelled: Vec<str> = []
+        for w in text.replace("-", " ").split(" ") { if !w.is_empty() && !spelled.contains(w) { spelled.push(w.clone()) } }
+        let distinct: Vec<str> = []
+        let order: Vec<u64> = []
+        for w in spelled {
+            let small = std.text.lower(w)
+            if !distinct.contains(small) { distinct.push(small.clone()) }
+            for i in 0..distinct.len() { if distinct[i] == small { order.push(i) } }
+        }
+        let q = Query.parse(text)
+        let holds = q.terms.len() == distinct.len() && q.order == order && q.exact == std.text.lower(wikid.unicode.collapse(text))
+        for i in 0..q.terms.len() { if q.terms[i].text != distinct[i] { holds = false } }
+        holds
+    }.check()
+}
+
+test "a query keeps its first 64 words" {
+    for count in 62..68 {
+        let text = ""
+        for i in 0..count { text.push("w${i + 100} ") }
+        let q = Query.parse(text)
+        assert q.terms.len() == std.num.min(count, 64) && q.order.len() == q.terms.len()
+        for i in 0..count { assert q.matches("w${i + 100}") == if i < 64 { 1 << i } else { 0 } }
+        // A known word in another case still counts, even after words that were left out.
+        let again = Query.parse("${text}W100")
+        assert again.order.len() == q.order.len() + 1 && again.order[q.order.len()] == 0
+    }
+}
+
+/// The five fields of one page.
+priv fn scan(q: Query, fields: [str]) -> Scan {
+    let seen = wikid.words.WordSet.new()
+    let out = Scan.new(0)
+    for i in 0..fields.len() { out.add_field(mut seen, q, i, fields[i]) }
+    out
+}
+
+/// The distinct spellings in `text`.
+priv fn spellings(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in text.split(" ") { if !w.is_empty() && !out.contains(w) { out.push(w.clone()) } }
+    out
+}
+
+/// BM25+ written down again from its definition, one page and one word at a time.
+priv fn plain_score(asked: Vec<str>, pages: Vec<Vec<str>>, page: u64) -> f64 {
+    let boosts: [f64; 5] = [8.0, 5.0, 3.0, 2.0, 1.0]
+    let sum = 0.0
+    let matched: Set<str> = Set.new()
+    for one in asked {
+        let term = std.text.lower(one)
+        for field in 0..5 {
+            let average = 0.0
+            for p in pages { average += spellings(p[field]).len().to_f64() / pages.len().to_f64() }
+            let here = spellings(pages[page][field])
+            let done: Vec<str> = []
+            for w in here {
+                let word = std.text.lower(w)
+                if done.contains(word) || (word != term && !(term.len() >= 3 && word.starts_with(term))) { continue }
+                done.push(word.clone())
+                let _ = matched.insert(term.clone())
+                let count: f64 = 0.0
+                for other in here { if std.text.lower(other) == word { count += 1.0 } }
+                let holding: f64 = 0.0
+                for p in pages {
+                    let has = false
+                    for other in spellings(p[field]) { if std.text.lower(other) == word { has = true } }
+                    if has { holding += 1.0 }
+                }
+                let rarity = std.f64.ln(1.0 + (pages.len().to_f64() - holding + 0.5) / (holding + 0.5))
+                let extra = (word.len() - term.len()).to_f64()
+                let weight = if word == term { 1.0 } else { 0.375 * word.len().to_f64() / (word.len().to_f64() + 0.3 * extra) }
+                let share = here.len().to_f64() / average
+                sum += boosts[field] * weight * rarity * (0.5 + count * 2.2 / (count + 1.2 * (0.3 + 0.7 * share)))
+            }
+        }
+    }
+    sum * matched.len().to_f64()
+}
+
+test "scores are those of the formula" {
+    let texts: [str; 6] = ["", "abc", "Abc abc x", "abcde y", "x y z", "de abc"]
+    let queries: [str; 4] = ["abc", "abc x", "de Abc abc", "none"]
+    // Three pages with a text in one of two fields, and a query.
+    wikid.proof.combinations([6, 6, 3, 6, 3, 5, 4]) { picks =>
+        let pages: Vec<Vec<str>> = []
+        for i in 0..3 {
+            let fields: Vec<str> = ["", "", "", "", ""]
+            fields[picks[5]] = texts[picks[i]].clone()
+            if i > 0 { fields[(picks[5] + 1) % 5] = texts[picks[i + 2]].clone() }
+            pages.push(fields)
+        }
+        let q = Query.parse(queries[picks[6]])
+        let scans: Vec<Scan> = []
+        for p in pages { scans.push(scan(q, p)) }
+        let scores = score(q, scans, [1.0, 1.0, 2.0])
+        let holds = true
+        for i in 0..3 {
+            let want = plain_score(spellings(queries[picks[6]]), pages, i) * if i == 2 { 2.0 } else { 1.0 }
+            if std.f64.abs(scores[i] - want) > 0.000000001 * (1.0 + want) { holds = false }
+        }
+        holds
+    }.check()
+}
+
+test "more of the query beats more of one word, and a title beats every other field" {
+    // Both pages hold one more word in each field, so that only the matches differ.
+    wikid.proof.combinations([5, 5]) { picks =>
+        let q = Query.parse("alpha beta")
+        let both: Vec<str> = ["x", "x", "x", "x", "x"]
+        let one = both.clone()
+        both[picks[0]] = "alpha beta"
+        one[picks[0]] = "alpha Alpha"
+        let first = both.clone()
+        let second = both.clone()
+        first[picks[0]] = "alpha x"
+        first[picks[1]] = if picks[0] == picks[1] { "alpha x" } else { "y x" }
+        second[picks[0]] = "y x"
+        second[picks[1]] = "alpha x"
+        let boosts: [f64; 2] = [1.0, 1.0]
+        let a = score(q, [scan(q, both), scan(q, one)], boosts)
+        let b = score(q, [scan(q, first), scan(q, second)], boosts)
+        a[0] > a[1] && (picks[0] >= picks[1] || b[0] > b[1])
+    }.check()
+}
+
+test "boosts multiply and stop at the cap" {
+    let wanted: [f64; 6] = [1.0, 1.2, 1.2, 1.12, 1.3, 1.3]
+    for rank in 0..3 {
+        assert boost(rank, false) == wanted[rank] && boost(rank, true) == wanted[rank + 3]
+    }
+}
+
+test "an exact title, path or file name ranks above a part of one" {
+    let titles: [str; 4] = ["Build  Cache", "The build cache page", "Other", "build"]
+    let paths: [str; 4] = ["wiki/x.md", "wiki/build cache", "wiki/build cache/x.md", "build cache"]
+    wikid.proof.combinations([4, 4]) { picks =>
+        let is_equal = picks[0] == 0 || picks[1] == 1 || picks[1] == 3
+        let is_part = picks[0] == 1 || picks[1] == 2
+        let want: u64 = if is_equal { 2 } else if is_part { 1 } else { 0 }
+        exact_rank(Query.parse(" BUILD cache "), titles[picks[0]], paths[picks[1]]) == want
+    }.check()
+}
