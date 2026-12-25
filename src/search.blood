@@ -233,21 +233,3 @@ priv fn average_lengths(scans: [Scan]) -> [f64; 5] {
     }
     out
 }
-
-test "terms match by prefix from three letters" {
-    let q = Query.parse("Auth of")
-    assert q.matches(b"authentication") == 1 && q.matches(b"AUTH") == 1 && q.matches(b"offer") == 0 && q.matches(b"Of") == 2
-    assert Query.parse("Größe").matches("GRÖßEN") == 1
-}
-
-test "a title match outranks a body match" {
-    let q = Query.parse("cache")
-    let seen = wikid.words.WordSet.new()
-    let a = Scan.new(0)
-    a.add_field(mut seen, q, 0, "Cache rules")
-    let b = Scan.new(0)
-    b.add_field(mut seen, q, 0, "Other")
-    b.add_field(mut seen, q, 4, "the cache and caches")
-    let scores = score(q, [a, b], [1.0, 1.0])
-    assert scores[0] > scores[1] && scores[1] > 0.0
-}

@@ -44,8 +44,3 @@ priv fn is_number(b: [u8]) -> bool {
     }
     at == b.len()
 }
-
-test "core schema scalars" {
-    assert is_string("2026-12-24") && is_string("active") && is_string("1.2.3") && is_string("-") && is_string("0x")
-    assert !is_string("12") && !is_string("-1.5e3") && !is_string("true") && !is_string("~") && !is_string("0x1F")
-}

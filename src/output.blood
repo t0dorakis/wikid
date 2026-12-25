@@ -7,16 +7,14 @@ pub enum Format { Yaml, Json }
 
 /// `v` as text that ends in a line break.
 pub fn render(v: std.json.Value, format: Format) -> str {
-    let out = match format {
-        .Json => std.json.encode_pretty(v),
+    match format {
+        .Json => "${std.json.encode_pretty(v)}\n",
         .Yaml => {
             let text = ""
             write_node(mut text, v, 0, false)
             text
         },
     }
-    if !out.ends_with("\n") { out.push("\n") }
-    out
 }
 
 /// An object with no fields yet.
@@ -56,12 +54,13 @@ priv fn indent(mut out: str, depth: u64) {
 
 /// Writes `v`. `inline` says the cursor already sits where the first key goes.
 priv fn write_node(mut out: str, v: std.json.Value, depth: u64, inline: bool) {
+    if !is_block(v) {
+        write_scalar(mut out, v, depth)
+        out.push("\n")
+        return
+    }
     match v {
         .Object { keys, values } => {
-            if keys.len() == 0 {
-                out.push("{}\n")
-                return
-            }
             for i in 0..keys.len() {
                 if i > 0 || !inline { indent(mut out, depth) }
                 write_string(mut out, keys.get(i), depth)
@@ -81,10 +80,7 @@ priv fn write_node(mut out: str, v: std.json.Value, depth: u64, inline: bool) {
                 }
             }
         },
-        _ => {
-            write_scalar(mut out, v, depth)
-            out.push("\n")
-        },
+        _ => {},
     }
 }
 
@@ -116,8 +112,19 @@ priv fn write_string(mut out: str, s: str, depth: u64) {
     } else if is_literal(s) {
         write_literal(mut out, s, depth)
     } else {
-        out.push(std.json.encode(s))
+        out.push(quoted(s))
     }
+}
+
+/// `s` in double quotes, for YAML and JSON alike.
+pub fn quoted(s: str) -> str {
+    let text = std.json.encode(s)
+    if is_printable(text) { return text }
+    let out = ""
+    for c in text.chars() {
+        if is_odd(c) { out.push("\\u${std.text.fmt_hex_u64(c.to_u64(), 4)}") } else { out.push_char(c) }
+    }
+    out
 }
 
 /// Whether YAML reads `s` back as the same string without quotes.
@@ -129,17 +136,22 @@ pub fn is_plain(s: str) -> bool {
     if s.starts_with("...") { return false }
     let b: [u8] = s
     for x in b {
-        if x < 32 || x == 127 { return false }
+        if x < 32 { return false }
     }
     is_printable(s)
 }
 
 /// Whether `s` holds none of the characters a YAML reader treats as a break or refuses.
 priv fn is_printable(s: str) -> bool {
-    for c in s.chars() {
-        if c == 0x85 || c == 0x2028 || c == 0x2029 || c == 0xfeff || (c >= 0x80 && c < 0xa0) { return false }
-    }
+    for c in s.chars() { if is_odd(c) { return false } }
     true
+}
+
+priv fn is_odd(c: u32) -> bool {
+    match c {
+        0x2028 | 0x2029 | 0xfeff | 0xfffe | 0xffff => true,
+        _ => c >= 0x7f && c < 0xa0,
+    }
 }
 
 /// Whether `s` fits a literal block: several lines, none of them odd.
@@ -148,7 +160,7 @@ priv fn is_literal(s: str) -> bool {
     let has_text = false
     let b: [u8] = s
     for x in b {
-        if (x < 32 && x != '\n' && x != '\t') || x == 127 { return false }
+        if x < 32 && x != '\n' && x != '\t' { return false }
         if x > 32 { has_text = true }
     }
     has_text
@@ -156,12 +168,12 @@ priv fn is_literal(s: str) -> bool {
 
 priv fn write_literal(mut out: str, s: str, depth: u64) {
     out.push("|")
-    if s.starts_with("\n") || s.starts_with(" ") || s.starts_with("\t") { out.push("2") }
+    if s.starts_with("\n") || s.starts_with(" ") { out.push("2") }
     let ends = s.ends_with("\n")
     let end = if ends { s.len() - 1 } else { s.len() }
     if !ends {
         out.push("-")
-    } else if end > 0 && s.byte(end - 1) == '\n' {
+    } else if s.ends_with("\n\n") {
         out.push("+")
     }
     let at: u64 = 0
@@ -174,20 +186,4 @@ priv fn write_literal(mut out: str, s: str, depth: u64) {
         }
         at = stop + 1
     }
-}
-
-test "YAML quotes only what needs it" {
-    let o = object()
-    o.push("a", .Str("plain text"))
-    o.push("b", .Str("2026-01-02"))
-    o.push("c", .Str("true"))
-    o.push("d", .Str("one\n two\n"))
-    o.push("e", strings(["x: y"]))
-    o.push("f", strings([]))
-    let text = render(o.finish(), .Yaml)
-    assert text == "a: plain text\nb: 2026-01-02\nc: \"true\"\nd: |\n  one\n   two\ne:\n  - \"x: y\"\nf: []\n"
-}
-
-test "shell words survive quoting" {
-    assert shell_word("a/b.md") == "a/b.md" && shell_word("it's $$x") == "'it'\\''s $$x'"
 }

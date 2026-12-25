@@ -201,13 +201,13 @@ priv fn push_artifacts(c: wikid.contract.Contract, walk: wikid.files.Walk, role:
     let threads = c.relative(c.threads.absolute)
     for f in walk.files {
         let name = std.path.file_name_view(f) ?? ""
-        if name.starts_with(".") || name == "_README.md" || name.ends_with(".conversation.md") { continue }
+        if name == "_README.md" || name.ends_with(".conversation.md") { continue }
         let ext = extension(name)
         if role is .Visualization && !is_html(ext) { continue }
         let path = c.relative(f)
         let is_thread = role is .Thread
         out.push(Job {
-            collection: if is_thread { collection_of(path, threads) } else { .None },
+            collection: if is_thread { .Some(collection_of(path, threads)) } else { .None },
             path,
             absolute: f.clone(),
             role: if is_thread && !is_textual(ext) { .Binary } else { role },
@@ -243,11 +243,9 @@ priv fn is_textual(ext: str) -> bool {
     }
 }
 
-priv fn collection_of(path: str, threads: str) -> Option<str> {
-    if !wikid.contract.within(threads, path) || path == threads { return .None }
-    let rest: view str = path[threads.len() + 1..]
-    let end = std.bytes.find_byte(rest, 0, rest.len(), '/')
-    if end == 0 { .None } else { .Some("$threads/${rest[..end]}") }
+/// The thread folder, or the file right below `threads`, that `path` belongs to.
+priv fn collection_of(path: str, threads: str) -> str {
+    path[..std.bytes.find_byte(path, threads.len() + 1, path.len(), '/')].clone()
 }
 
 priv fn blank(job: Job) -> Item {
@@ -279,14 +277,13 @@ priv fn read_item(job: Job) -> Option<Item> needs { std.sys.Fs } {
     }
     let .Some(text) = wikid.files.read(job.absolute) else { return .None }
     let is_page = job.role is .Governed
-    let has_metadata = is_page || (job.role is .Thread && is_markdown(ext))
     let parts = if job.role is .Thread && !is_markdown(ext) {
         wikid.frontmatter.split("")
     } else {
         wikid.frontmatter.split(text)
     }
     let body: view str = text[parts.body_from..]
-    let metadata = if has_metadata && parts.present {
+    let metadata = if parts.present {
         wikid.frontmatter.parse(text[parts.yaml_from..parts.yaml_to])
     } else {
         wikid.frontmatter.parse("")
@@ -413,7 +410,7 @@ pub fn git_dates(c: wikid.contract.Contract) -> Map<str, str> needs { std.sys.Pr
     for line in std.text.split_views(output.stdout, "\n") {
         if line.starts_with("WIKID-DATE:") {
             date = line[11..].clone()
-        } else if !line.is_empty() && !date.is_empty() {
+        } else if !line.is_empty() {
             let _ = out.ensure_str(line, date.clone())
         }
     }

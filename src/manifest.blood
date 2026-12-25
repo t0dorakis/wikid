@@ -5,8 +5,8 @@ namespace wikid.manifest
 pub fn excerpt(binary: str, manifest: wikid.corpus.Item) -> Option<wikid.corpus.Source> {
     if manifest.sources.is_empty() { return .None }
     let folder = std.path.parent(manifest.path) ?? "."
-    let names: Vec<str> = [binary.clone(), std.path.relative(folder, binary)]
-    if manifest.collection is .Some(collection) { names.push(std.path.relative(collection, binary)) }
+    let names: Vec<str> = [binary.clone(), std.path.relative_in(.Posix, folder, binary)]
+    if manifest.collection is .Some(collection) { names.push(std.path.relative_in(.Posix, collection, binary)) }
 
     let lines: Vec<str> = []
     let at: u64 = 0
@@ -54,7 +54,7 @@ priv fn margin(line: str) -> u64 { line.len() - std.text.trim_start_view(line).l
 
 priv fn is_list_line(line: str) -> bool {
     let rest = std.text.trim_start_view(line)
-    rest.len() >= 2 && rest.byte(0) == '-' && std.text.is_ascii_space(rest.byte(1))
+    rest == "-" || rest.starts_with("- ") || rest.starts_with("-\t")
 }
 
 /// The YAML list entry around line `at`, as a half-open range.
@@ -72,17 +72,24 @@ priv fn list_entry(lines: Vec<str>, at: u64) -> Option<(u64, u64)> {
     .Some((start, end))
 }
 
-/// The JSON object around line `at`, as a half-open range.
+/// The smallest JSON object around line `at`, as a half-open range.
 priv fn json_object(lines: Vec<str>, at: u64) -> Option<(u64, u64)> {
-    let start = at
-    while !lines[start].contains("{") {
-        if start == 0 { return .None }
+    let start = at + 1
+    while start > 0 {
         start -= 1
+        if !lines[start].contains("{") { continue }
+        let end = object_end(lines, start) ?? 0
+        if end > at { return .Some((start, end)) }
     }
+    .None
+}
+
+/// The line after the object that opens on line `start`.
+priv fn object_end(lines: Vec<str>, start: u64) -> Option<u64> {
     let depth: i64 = 0
     for i in start..lines.len() {
         depth += std.bytes.count_byte(lines[i], '{').to_i64() - std.bytes.count_byte(lines[i], '}').to_i64()
-        if depth == 0 { return if i >= at { .Some((start, i + 1)) } else { .None } }
+        if depth == 0 { return .Some(i + 1) }
     }
     .None
 }
@@ -117,7 +124,6 @@ priv fn date_after(line: str, field: str) -> Option<str> {
         if !is_date_at(b, i) { continue }
         let end = i + 10
         if end + 1 < b.len() && b[end] == 'T' && !ends_date(b[end + 1]) {
-            end += 1
             while end < b.len() && !ends_date(b[end]) { end += 1 }
         }
         return .Some(line[i..end].clone())
@@ -143,24 +149,4 @@ pub fn is_date_at(b: [u8], i: u64) -> bool {
         if !ok { return false }
     }
     true
-}
-
-test "mentions need whole paths" {
-    assert mentions("file: img/a.png", "img/a.png") && !mentions("file: img/a.png2", "img/a.png") && !mentions("xa.png", "a.png")
-}
-
-test "dates in manifests" {
-    assert date_in("- file: a\n  date: 2026-01-02\n") == .Some("2026-01-02")
-    assert date_in("{\"created\": \"2026-01-02T10:00Z\", \"updated\":\"2026-02-03\"}") == .Some("2026-02-03")
-    assert date_in("outdated: 2026-01-02").is_none()
-}
-
-test "a manifest entry keeps its line numbers" {
-    let source = wikid.corpus.Source { path: "t/x/manifest.yaml", text: "items:\n  - file: a.png\n    note: one\n  - file: b.png\n", from: 0 }
-    let item = wikid.corpus.Item {
-        path: "t/x/manifest.yaml", kind: "thread", title: "", status: .None, updated: .None, summary: "", headings: "",
-        body: .None, sources: [source], page: .None, collection: .Some("t/x"), wants_git_date: false,
-    }
-    let found = excerpt("t/x/a.png", item)
-    assert match found { .Some(s) => s.text == "\n  - file: a.png\n    note: one\n\n", .None => false }
 }

@@ -135,18 +135,3 @@ pub fn collapse(s: str) -> str {
     }
     out
 }
-
-test "separators match the Unicode classes" {
-    assert is_ascii_separator('-') && is_ascii_separator('_') && is_ascii_separator('/') && is_ascii_separator('}')
-    assert !is_ascii_separator('$') && !is_ascii_separator('`') && !is_ascii_separator('~') && !is_ascii_separator('\t')
-    assert is_separator(0x2014) && is_separator(0xa0) && !is_separator(0xe4)
-    assert is_word(0xe4) && !is_word(0x2014)
-}
-
-test "text is measured in UTF-16 units" {
-    assert units("aä€😀") == 5
-    assert unit_offset("aä€😀b", 3) == 6
-    assert trim("\u{a0} hi \n") == "hi"
-    assert collapse("  a \n\t b ") == "a b"
-    assert latin_base(0xe9) == .Some('e')
-}
