@@ -47,7 +47,7 @@ pub fn orient(c: wikid.contract.Contract) -> std.json.Value needs { std.sys.Fs, 
     let corpus = wikid.corpus.load(c, .None)
     let find = "${c.command} find \"<topic>\""
     let o = wikid.output.object()
-    o.push("contracts", wikid.output.strings(c.document_paths()))
+    o.push("documents", wikid.output.strings(c.document_paths()))
     for s in c.sections {
         let entries: Vec<Entry> = []
         for it in corpus.items { if it.kind == s.page_type { entries.push(entry_of(it)) } }
@@ -111,7 +111,7 @@ pub fn catalog(c: wikid.contract.Contract, f: Filters) -> std.json.Value
     if f.status is .Some(status) { wikid.find.check_known("status", status, known.statuses())? }
 
     let rows: Vec<Row> = []
-    for it in known.items { if admits(f, it) { rows.push(row_of(it)) } }
+    for it in known.items { if admits(c, f, it) { rows.push(row_of(c, it)) } }
     rows.sort_by { a, b => b.updated.cmp(a.updated).then(a.title.cmp(b.title)).then(a.path.cmp(b.path)) }
     let limit = f.limit ?? 0
     let count = if limit == 0 { rows.len() } else { std.num.min(limit, rows.len()) }
@@ -127,26 +127,25 @@ pub fn catalog(c: wikid.contract.Contract, f: Filters) -> std.json.Value
 
 priv struct Row { updated: str, title: str, path: str, value: std.json.Value }
 
-priv fn admits(f: Filters, it: wikid.corpus.Item) -> bool {
+priv fn admits(c: wikid.contract.Contract, f: Filters, it: wikid.corpus.Item) -> bool {
     let .Some(page) = it.page else { return false }
     if f.kind is .Some(kind) { if it.kind != kind { return false } }
     if f.status is .Some(status) { if (it.status ?? "") != status { return false } }
     if f.source is .Some(source) { if !page.sources.contains(source) { return false } }
-    if f.relation is .Some(relation) { if !has_relation(page, relation) { return false } }
+    if f.relation is .Some(relation) { if !has_relation(c.relations, page, relation) { return false } }
     true
 }
 
 /// Whether `page` declares `filter`, written as `slug` or `kind:slug`.
-priv fn has_relation(page: wikid.corpus.Page, filter: str) -> bool {
-    for i in 0..wikid.contract.RELATION_KINDS.len() {
-        let kind: str = wikid.contract.RELATION_KINDS[i]
-        if filter.starts_with("$kind:") { return page.relations[i].contains(filter[kind.len() + 1..]) }
+priv fn has_relation(kinds: Vec<str>, page: wikid.corpus.Page, filter: str) -> bool {
+    for i in 0..kinds.len() {
+        if filter.starts_with("${kinds[i]}:") { return page.relations[i].contains(filter[kinds[i].len() + 1..]) }
     }
     for list in page.relations { if list.contains(filter) { return true } }
     false
 }
 
-priv fn row_of(it: wikid.corpus.Item) -> Row {
+priv fn row_of(c: wikid.contract.Contract, it: wikid.corpus.Item) -> Row {
     let created: Option<str> = .None
     let slug = ""
     let relations = wikid.output.object()
@@ -155,7 +154,7 @@ priv fn row_of(it: wikid.corpus.Item) -> Row {
         created = page.created.clone()
         slug = page.slug.clone()
         for i in 0..page.relations.len() {
-            relations.push(wikid.contract.RELATION_KINDS[i], wikid.output.strings(page.relations[i]))
+            relations.push(c.relations[i], wikid.output.strings(page.relations[i]))
         }
         sources = wikid.output.strings(page.sources)
     }

@@ -19,7 +19,7 @@ test "init writes exactly the files it lists, and a dry run writes none" {
             let is_dry = picks[1] == 1
             let has_log = picks[2] == 0
             let title: Option<str> = if picks[3] == 1 { .Some("My map") } else { .None }
-            let text = STARTER_CONFIG.replace("\"enabled\": true", "\"enabled\": $has_log")
+            let text = wikid.repo.fresh_config().replace("\"enabled\": true", "\"enabled\": $has_log")
             wikid.repo.put("wikid.config.json", text)?
             if attributes[picks[0]] != "" { wikid.repo.put(".gitattributes", attributes[picks[0]])? }
             let before = snapshot()
@@ -27,8 +27,8 @@ test "init writes exactly the files it lists, and a dry run writes none" {
             let folders: Vec<str> = ["concepts", "decisions", "guides", "log", "research", "threads", "visualizations"]
             let files: Vec<str> = ["wiki/index.md", "wiki/SCHEMA.md"]
             for f in folders { if has_log || f != "log" { files.push("wiki/$f/.gitkeep") } }
-            if has_log { files.push(".gitattributes") }
-            let start = "{\"dryRun\":$is_dry,\"path\":\"wiki\",\"files\":${wikid.output.strings(files).encode()},\"written\":${!is_dry}}"
+            if has_log && picks[0] < 3 { files.push(".gitattributes") }
+            let start = "{\"dryRun\":$is_dry,\"path\":\"wiki\",\"files\":${wikid.output.strings(files).encode()},\"written\":${!is_dry},\"guide\":\"$GUIDE\"}"
             wikid.proof.check(v.encode() == start, picks)
             if is_dry {
                 assert snapshot() == before
@@ -53,7 +53,7 @@ test "init without a configuration writes the starter one first" {
         provide { std.sys.MemFs, std.sys.Fs.InRepo } {
             let (is_dry, has_config) = (picks[0] == 1, picks[1] == 1)
             std.sys.Fs.make_dir_all("/repo")?
-            let kept = STARTER_CONFIG.replace("my-project", "kept")
+            let kept = STARTER_CONFIG.replace("\"root\": \"wiki\"", "\"root\": \"wiki\" ")
             if has_config { wikid.repo.put("wikid.config.json", kept)? }
             let v = run(.None, .None, is_dry)?
             wikid.proof.check(v.encode().contains("\"files\":[\"wikid.config.json\",\"wiki/index.md\",") != has_config, picks)
@@ -65,10 +65,69 @@ test "init without a configuration writes the starter one first" {
 
 test "attributes that aren't text stop init" {
     provide { std.sys.MemFs } {
-        wikid.repo.put("wikid.config.json", STARTER_CONFIG)?
+        wikid.repo.put("wikid.config.json", wikid.repo.fresh_config())?
         std.sys.Fs.write("/repo/.gitattributes", [0xff])?
         let code: u8 = 0
         try { let _ = run(.Some(wikid.repo.CONFIG), .None, false)? } catch { wikid.Failure { exit, .. } => { code = exit } }
         assert code == 1 && std.sys.Fs.read("/repo/.gitattributes")? == [0xff]
     }
+}
+
+test "a wiki from the starter configuration takes a page of every type" {
+    provide { std.sys.MemFs, std.sys.Fs.InRepo, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/repo")?
+        let _ = run(.None, .None, false)?
+        let c = wikid.contract.load(.Some(wikid.repo.CONFIG))?
+        let names: Vec<str> = []
+        for t in c.page_types {
+            names.push(t.name.clone())
+            let _ = wikid.page.create(c, wikid.page.Options {
+                kind: t.name.clone(), title: "My ${t.name}", slug: .None, status: .None, date: .None, sources: [], relations: [], fields: [], dry_run: false,
+            })?
+            assert (wikid.files.read("/repo/wiki/SCHEMA.md") ?? "").contains("## ${t.name}\n")
+            // Every type knows that a newer page can replace one.
+            let status = ""
+            for f in t.fields { if f.name == "status" { status = std.text.join(f.values, " ") } }
+            assert status.contains("superseded")
+        }
+        assert names == ["decision", "experiment", "runbook"]
+        let r = wikid.lint.run(c)
+        assert r.findings.is_empty() && r.pages == 3
+    }
+}
+
+test "init writes no index and no schema page that nobody configured" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        wikid.repo.put("wikid.config.json", "{ \"version\": 1, \"wiki\": { \"root\": \"docs\" }, \"pageTypes\": { \"note\": { \"folder\": \"notes\" } } }")?
+        let v = run(.Some(wikid.repo.CONFIG), .None, false)?
+        assert v.encode() == "{\"dryRun\":false,\"path\":\"docs\",\"files\":[\"docs/notes/.gitkeep\"],\"written\":true,\"guide\":\"$GUIDE\"}"
+        let r = wikid.lint.run(wikid.contract.load(.Some(wikid.repo.CONFIG))?)
+        assert r.findings.is_empty()
+    }
+}
+
+test "init adds exactly what is missing and changes nothing else" {
+    // For each part of the wiki: whether it exists already, with a text of its own.
+    let parts: [str; 5] = ["wiki/index.md", "wiki/SCHEMA.md", "wiki/concepts/a.md", "wiki/log/a.jsonl", ".gitattributes"]
+    let rest: [str; 6] = ["decisions", "guides", "log", "research", "threads", "visualizations"]
+    let rule = "wiki/log/**.jsonl linguist-generated=true"
+    for picks in wikid.proof.every([2, 2, 2, 2, 2]) {
+        provide { std.sys.MemFs } {
+            wikid.repo.put("wikid.config.json", wikid.repo.fresh_config())?
+            for i in 0..5 { if picks[i] == 1 { wikid.repo.put(parts[i], "own $rule")? } }
+            let want: Vec<str> = []
+            for i in 0..2 { if picks[i] == 0 { want.push(parts[i].clone()) } }
+            if picks[2] == 0 { want.push("wiki/concepts/.gitkeep") }
+            for f in rest { if f != "log" || picks[3] == 0 { want.push("wiki/$f/.gitkeep") } }
+            if picks[4] == 0 { want.push(".gitattributes") }
+            let v = run(.Some(wikid.repo.CONFIG), .None, false)?
+            wikid.proof.check(v.get("files")? == wikid.output.strings(want), picks)
+            for i in 0..5 { if picks[i] == 1 { wikid.proof.check(wikid.files.read("/repo/${parts[i]}") == .Some("own $rule"), picks) } }
+        }
+    }
+}
+
+test "the setup guide shows the configuration that init writes" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("skills/wikid/references/setup.md")? }
+    assert text.contains("```json\n$STARTER_CONFIG```")
 }

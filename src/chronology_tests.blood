@@ -62,7 +62,7 @@ test "wrong events and a log that is off are refused" {
         assert !wikid.files.exists("/repo/wiki")
         wikid.repo.put("wikid.config.json", wikid.repo.config().replace("\"enabled\": true", "\"enabled\": false"))?
         let off = wikid.contract.load(.Some(wikid.repo.CONFIG))?
-        assert refusal(off, event("a", "x")) == "chronology is disabled in the configuration"
+        assert refusal(off, event("a", "x")) == "the log is off in the configuration"
         let code: u8 = 0
         try { let _ = list(off, 1)? } catch { wikid.Failure { exit, .. } => { code = exit } }
         assert code == wikid.EXIT_USAGE

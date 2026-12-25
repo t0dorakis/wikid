@@ -94,7 +94,7 @@ process.on("SIGTERM", () => process.exit(143))
 
 async function work(id) {
   const cwd = join(home, String(id))
-  for (const part of ["src", ".blood", "package.blood", "package.lock"]) {
+  for (const part of ["src", ".blood", "package.blood", "package.lock", "schema.json", "skills"]) {
     cpSync(join(root, part), join(cwd, part), { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true })
   }
   if ((await test(cwd)) !== "missed") throw new Error("the tests must pass before a mistake is planted")

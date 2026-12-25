@@ -74,16 +74,15 @@ for (let i = 0; i < Number(count); i++) {
     `---\ntitle: "${name}"\ntype: ${kind}\ncreated: ${date}\nupdated: ${date}\nstatus: ${pick(["draft", "active", "archived"])}\nimmutable: false\nrelations:\n  related: ${related}\nsources: []\n---\n${body}`,
   )
 }
-const folder = (name, datePrefix) => ({ folder: FOLDERS[name], datePrefix, sourceList: { scaffold: true, required: false } })
+const folder = (name, datePrefix) => ({ folder: FOLDERS[name], datePrefix })
 const config = {
   version: 1,
-  repository: { name: "bench", displayName: "Benchmark wiki" },
   wiki: { root: "wiki", schema: "SCHEMA.md", index: "index.md" },
-  repositoryContracts: [],
+  relations: ["related"],
   pageTypes: Object.fromEntries(kinds.map((kind) => [kind, folder(kind, true)])),
-  chronology: { enabled: true, path: "log", vocabulary: { "@context": { "@vocab": "https://schema.org/" }, "@type": "Action" } },
+  log: { folder: "log" },
   artifacts: { threads: "threads", visualizations: "visualizations" },
-  orient: { sections: [{ id: "decisions", pageType: "decision", limit: 5 }], includeArtifacts: true },
+  orient: { sections: [{ id: "decisions", pageType: "decision", limit: 5 }] },
 }
 writeFileSync(join(dir, "wikid.config.json"), JSON.stringify(config, null, 2) + "\n")
 writeFileSync(join(dir, "wiki", "SCHEMA.md"), "# Wiki Schema\n\nMade-up pages for benchmarks.\n")

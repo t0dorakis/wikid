@@ -4,82 +4,111 @@
 
 <h1>WikiD</h1>
 
-**Wickedly fast search and checks for the Markdown wiki in your repository.**
+**The memory of your coding agents, as plain Markdown in your repository.**
 
+Decisions, experiments and runbooks. Wickedly fast to search, strictly checked.<br>
 Say it like "wicked". Written in [Blood](https://github.com/anomalyco/blood).
 
-[![npm](https://img.shields.io/npm/v/@t0dorakis/wikid?style=flat-square&color=0f7b4d&labelColor=0c1410)](https://www.npmjs.com/package/@t0dorakis/wikid) [![ci](https://img.shields.io/github/actions/workflow/status/t0dorakis/wikid/release.yml?branch=main&style=flat-square&label=build&color=0f7b4d&labelColor=0c1410)](https://github.com/t0dorakis/wikid/actions) [![platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-0f7b4d?style=flat-square)](#install) [![license](https://img.shields.io/badge/license-MIT-b3202a?style=flat-square&labelColor=0c1410)](LICENSE)
+[![npm](https://img.shields.io/npm/v/@t0dorakis/wikid?style=flat-square&color=0f7b4d&labelColor=0c1410)](https://www.npmjs.com/package/@t0dorakis/wikid) [![ci](https://img.shields.io/github/actions/workflow/status/t0dorakis/wikid/release.yml?branch=main&style=flat-square&label=build&color=0f7b4d&labelColor=0c1410)](https://github.com/t0dorakis/wikid/actions) [![platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-0f7b4d?style=flat-square)](#install-it-yourself) [![license](https://img.shields.io/badge/license-MIT-b3202a?style=flat-square&labelColor=0c1410)](LICENSE)
 
-[Install](#install) · [Start](#start) · [Commands](#commands) · [Speed](#speed) · [Configuration](#configuration) · [Develop](#develop)
+[Set up](#set-up) · [What agents do with it](#what-agents-do-with-it) · [Your rules](#your-rules) · [Commands](#commands) · [Speed](#speed) · [Develop](#develop)
 
 </div>
 
-```sh
-npm install --save-dev @t0dorakis/wikid
-npx wikid init
+Agents write the code now, but every session starts without a memory. The next agent doesn't know why you chose Postgres, which experiment already failed, or how somebody repaired the same outage last month.
+
+WikiD keeps that knowledge next to the code. Your agent searches it before it works and adds to it afterwards. `lint` keeps every page in shape, so the wiki doesn't rot.
+
+## Set up
+
+Paste this to your coding agent:
+
+```text
+Set up WikiD in this repository. Read this guide and follow it:
+https://raw.githubusercontent.com/t0dorakis/wikid/main/skills/wikid/references/setup.md
 ```
 
-People and coding agents use the same commands. Every answer is YAML or JSON. Every search result names the file and the lines to read next.
+The agent looks at your repository, asks which pages and rules you want, writes the configuration, and adds the check to every commit.
+
+The [skill](skills/wikid/SKILL.md) then teaches your agents to use the wiki in every session:
+
+```sh
+npx skills add t0dorakis/wikid
+```
+
+## What agents do with it
+
+| Page | It answers | An agent writes one when |
+|---|---|---|
+| **Decision** (ADR) | Why is it like this? | it chose between real alternatives |
+| **Experiment** | Did we try this, and what happened? | it changes something to improve a number |
+| **Runbook** | How do I repair this? | it repaired a failure that can come back |
+
+You can add specs, plans, research or any other type. The guide has [examples to copy](skills/wikid/references/setup.md#more-page-types).
 
 <div align="center">
 <img src="https://raw.githubusercontent.com/t0dorakis/wikid/main/assets/demo.svg" width="780" alt="wikid find prints the best page, its type and status, and the lines that match">
 </div>
 
-## Why WikiD
+Every search result names the file and the lines to read next, so an agent doesn't load whole files to find one sentence. The answers are YAML or JSON.
 
-- **Fast.** One search over 1,200 pages takes about 25 ms. WikiD reads the files fresh every time, so there is no index to build and no stale result.
-- **Ranked.** WikiD weighs titles, paths, summaries, headings and body text with BM25+.
-- **Checked.** `wikid lint` finds broken links, missing fields, wrong folders and forgotten pages.
-- **One file.** The program is about 2 MB. It needs no runtime, no database and no model.
-- **Proved.** The tests check each rule for every case of a finite space, and a script plants mistakes to test the tests.
+**Old knowledge doesn't mislead.** Every page has a status. When a new decision replaces an old one, `lint` demands that the old page says `superseded`.
 
-> [!NOTE]
-> WikiD is young, and so is Blood. Expect changes before version 1.0.
+**This repository uses it too.** [`wiki/`](wiki) holds the decisions, experiments and runbooks of WikiD, and every commit lints them.
 
-## Install
+## Your rules
 
-`npm install --save-dev @t0dorakis/wikid` fetches only the program for your system, about 1.2 MB. pnpm and Bun work too. The npm command starts through Node, which adds 10 to 100 ms to each call. A program that you build yourself starts directly.
+`wikid init` writes our opinion into `wikid.config.json`. Change all of it. The program itself has no fixed page types, header fields or relations. A part that you leave out is off, and only the checks in `lint` have defaults.
 
-To build it, you need Blood 0.0.22:
-
-```sh
-git clone https://github.com/t0dorakis/wikid
-cd wikid
-blood pkg fetch
-blood build -o wikid
+```jsonc
+{
+  "$schema": "https://raw.githubusercontent.com/t0dorakis/wikid/main/schema.json",
+  "version": 1,
+  "wiki": { "root": "wiki", "index": "index.md" },
+  "documents": ["README.md", "GLOSSARY.md"],       // files outside the wiki
+  "fields": {                                       // the header of every page
+    "title": { "type": "string", "required": true },
+    "team": { "type": "string", "values": ["web", "app"] }
+  },
+  "relations": ["supersedes", "related"],
+  "pageTypes": {
+    "runbook": {
+      "folder": "runbooks",
+      "fields": { "reviewed": { "type": "date", "required": true } }, // only for runbooks
+      "requiredSections": ["Symptom", "Diagnosis", "Fix", "Evidence"]
+    }
+  },
+  "log": { "enabled": false },                     // an event log, on or off
+  "lint": { "brokenWikilinks": "error", "unconnectedPages": "off" }
+}
 ```
 
-Then move `wikid` to a folder on your `PATH`.
+(The comments only explain this example. The real file is plain JSON.)
 
-| System | State |
+| Part | What you decide |
 |---|---|
-| macOS with an Apple chip | Works, all tests pass |
-| Linux on x86 and ARM | Works, all tests pass. The static program also runs on Alpine |
-| Windows on x86 | Works, with the same answers as on macOS. `npm/build.sh` builds it with the free MinGW-w64 libraries |
-| macOS with an Intel chip | Doesn't build yet, because of [a Blood issue](https://github.com/anomalyco/blood/issues/179) |
+| `wiki` | The folder, and whether there is an index and a schema page |
+| `documents` | Which files outside the wiki count as knowledge |
+| `fields` | Which header fields exist, their type, their allowed values, their default, and whether they are required |
+| `relations` | Which typed links a page can declare |
+| `pageTypes` | Which kinds of pages exist, with their folder, their own fields, required sections and a template |
+| `log` | Whether there is an event log, and where |
+| `artifacts` | Whether search covers working material and HTML pages |
+| `orient` | What an agent sees first |
+| `lint` | Whether each check is `off`, a `warn` or an `error` |
 
-## Start
-
-Run this in your repository. Put `npx` in front if you installed WikiD with npm:
-
-```sh
-wikid init
-wikid new --type decision --title "Use Postgres for jobs"
-wikid find "postgres jobs"
-```
-
-`init` writes a `wikid.config.json` and an empty wiki. It never replaces an existing wiki.
+[`schema.json`](schema.json) describes every option, and editors use it for completion.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `wikid find "cache rules"` | Ranks pages and shows the lines that match |
-| `wikid read wiki/guides/deploy.md` | Reads part of one file |
+| `wikid read wiki/runbooks/deploy-fails.md` | Reads part of one file |
 | `wikid orient` | Shows key documents, new pages and recent artifacts |
 | `wikid catalog --type decision` | Lists pages by type, status, source or relation |
 | `wikid lint` | Checks pages, links, the event log and the index |
-| `wikid new --type guide --title "Deploy"` | Creates a page that passes `lint` |
+| `wikid new --type runbook --title "Deploy fails"` | Creates a page that passes `lint` |
 | `wikid log new --kind research --summary "Tested X"` | Records an event |
 | `wikid log list` | Lists events, newest first |
 | `wikid init` | Starts a wiki |
@@ -92,46 +121,46 @@ Exit codes: 0 is success, 64 is bad input or a bad configuration, 73 means that 
 
 `find` splits your query into words and ranks every page that holds at least one of them. Pages that hold more of your words tend to rank higher. A word of three or more letters also matches longer words that start with it, so `deploy` finds `deployment`. An exact title or file name always comes first.
 
-`find` also covers the thread and visualization folders. A picture or another binary file is found through a text file with the same name, or through a manifest that names it.
+`find` also covers the folders in `artifacts`. A picture or another binary file is found through a text file with the same name, or through a manifest that names it.
 
 WikiD doesn't stem words, correct typing errors or search by meaning.
 
-## Pages
+## Install it yourself
 
-A page is a Markdown file with a short header:
-
-```markdown
----
-title: "Use Postgres for jobs"
-type: decision
-created: 2026-12-25
-updated: 2026-12-25
-status: draft
-immutable: false
-relations:
-  supersedes: []
-  related: ["guides/deploy"]
-sources: []
----
-# Use Postgres for jobs
+```sh
+npm install --save-dev @t0dorakis/wikid
+npx @t0dorakis/wikid init
+npx @t0dorakis/wikid new --type decision --title "Use Postgres for jobs"
+npx @t0dorakis/wikid find "postgres jobs"
 ```
 
-The folder decides the type. Links can be typed relations, `[[slug]]` or normal Markdown links. `lint` warns about a page without any link after 7 days, and it reports an error after 30 days.
+npm fetches only the program for your system, about 1.2 MB. pnpm and Bun work too. The npm command starts through Node, which adds 10 to 100 ms to each call. A program that you build yourself starts directly.
 
-## Configuration
-
-WikiD looks for `wikid.config.json` in the current folder and then in every folder above it. `wikid init` writes a complete example.
-
-| Field | Meaning |
+| System | State |
 |---|---|
-| `wiki` | The wiki folder, its schema page and its index page |
-| `repositoryContracts` | Files outside the wiki that also count as knowledge, such as `AGENTS.md` |
-| `pageTypes` | For each type: the folder, a date in the file name, required sources, required sections and a template |
-| `chronology` | The folder of the event log, or `"enabled": false` |
-| `artifacts` | The folders for threads and visualizations |
-| `orient` | The sections that `wikid orient` shows |
+| macOS with an Apple chip | Works, all tests pass |
+| Linux on x86 and ARM | Works, all tests pass. The static program also runs on Alpine |
+| Windows on x86 | Works, with the same answers as on macOS |
+| macOS with an Intel chip | Doesn't build yet, because of [a Blood issue](https://github.com/anomalyco/blood/issues/179) |
 
-WikiD refuses unknown fields and paths that lead out of the repository.
+<details>
+<summary>Build it from source</summary>
+
+You need Blood 0.0.22:
+
+```sh
+git clone https://github.com/t0dorakis/wikid
+cd wikid
+blood pkg fetch
+blood build -o wikid
+```
+
+Then move `wikid` to a folder on your `PATH`. `npm/build.sh` builds the Windows program with the free MinGW-w64 libraries.
+
+</details>
+
+> [!NOTE]
+> WikiD is young, and so is Blood. Expect changes before version 1.0.
 
 ## Speed
 
@@ -172,7 +201,7 @@ WIKID=$PWD/wikid RG=$(which rg) node bench/compare.mjs /tmp/bench-wiki
 
 ```sh
 git config core.hooksPath .githooks # once: check every commit and push
-tools/check.sh                      # types and lint rules
+tools/check.sh                      # types, lint rules and our own wiki
 blood test
 node tools/mutate.mjs find
 ```
