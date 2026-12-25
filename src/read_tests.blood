@@ -1,0 +1,82 @@
+/// Proofs about reading part of a file.
+namespace wikid.read
+
+test "a window holds the characters it says, and windows add up to the file" {
+    let symbols: [str; 3] = ["a", "ä", "😀"]
+    wikid.proof.lists(3, 5) { picks =>
+        let text = wikid.proof.spell(symbols, picks)
+        let holds = true
+        for offset in 0..8 {
+            for limit in 1..8 {
+                let from = std.num.min(offset, picks.len())
+                let to = std.num.min(offset + limit, picks.len())
+                let w = cut("p", text, offset, limit)
+                let want = wikid.proof.spell(symbols, picks[from..to])
+                if w.content != want || w.total != picks.len() || w.offset != from || w.end != to { holds = false }
+            }
+        }
+        for limit in 1..6 {
+            let all = ""
+            let at: u64 = 0
+            loop {
+                let w = cut("p", text, at, limit)
+                all.push(w.content)
+                if w.end == w.total { break }
+                at = w.end
+            }
+            if all != text { holds = false }
+        }
+        holds
+    }.check()
+}
+
+test "the answer says where to go on, until the end" {
+    let start = "{\"path\":\"p\",\"totalCharacters\":3,"
+    assert cut("p", "abc", 0, 2).to_value().encode() == "$start\"offset\":0,\"endOffset\":2,\"nextOffset\":2,\"content\":\"ab\"}"
+    assert cut("p", "abc", 1, 2).to_value().encode() == "$start\"offset\":1,\"endOffset\":3,\"nextOffset\":null,\"content\":\"bc\"}"
+}
+
+test "only the wiki and the configured documents can be read" {
+    let paths: [(str, bool); 15] = [
+        ("PRODUCT.md", true), ("wiki/concepts/a.md", true), ("wiki/index.md", true), ("wiki/linked.md", true),
+        ("OTHER.md", false), ("wikid.config.json", false), ("wiki", false), ("wiki/none.md", false), ("wiki/out.md", false),
+        ("wiki/away.md", false), ("wiki/../PRODUCT.md", false), ("/repo/PRODUCT.md", false), ("", false), ("wiki/binary", false), ("wiki/binary2", false),
+    ]
+    provide { std.sys.MemFs } {
+        let c = wikid.repo.load()?
+        std.sys.write_text("/away.md", "away")?
+        for path in ["PRODUCT.md", "OTHER.md", "wiki/concepts/a.md", "wiki/index.md"] { wikid.repo.put(path, "text")? }
+        wikid.repo.put("wiki/binary", "a\0b")?
+        wikid.repo.put("wiki/binary2", "\0b")?
+        std.sys.Fs.symlink("/repo/wiki/index.md", "/repo/wiki/linked.md")?
+        std.sys.Fs.symlink("/repo/OTHER.md", "/repo/wiki/out.md")?
+        std.sys.Fs.symlink("/away.md", "/repo/wiki/away.md")?
+        for i in 0..paths.len() {
+            for limit in [0u64, 1, 20000, 20001] {
+                let got: Option<str> = .None
+                let code: u8 = 0
+                try { got = .Some(run(c, paths[i].0, 0, limit)?.content) } catch { wikid.Failure { exit, .. } => { code = exit } }
+                if paths[i].1 && limit > 0 && limit <= 20000 {
+                    assert got == .Some(if limit == 1 { "t" } else { "text" })
+                } else {
+                    if got.is_some() || code != wikid.EXIT_USAGE { std.test.fail_msg("${paths[i].0} with $limit") }
+                }
+            }
+        }
+    }
+}
+
+test "a file of more than eight megabytes and one that isn't text are refused" {
+    provide { std.sys.MemFs } {
+        let c = wikid.repo.load()?
+        wikid.repo.put("wiki/full.txt", "x".repeat(8 * 1024 * 1024))?
+        assert run(c, "wiki/full.txt", 0, 1)?.total == 8 * 1024 * 1024
+        wikid.repo.put("wiki/more.txt", "x".repeat(8 * 1024 * 1024 + 1))?
+        std.sys.Fs.write("/repo/wiki/bytes", ['a', 0xff])?
+        for path in ["wiki/more.txt", "wiki/bytes"] {
+            let code: u8 = 0
+            try { let _ = run(c, path, 0, 1)? } catch { wikid.Failure { exit, .. } => { code = exit } }
+            assert code == wikid.EXIT_USAGE
+        }
+    }
+}

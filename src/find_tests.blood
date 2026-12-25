@@ -1,0 +1,149 @@
+/// Proofs about whole searches: order, pages of results and filters.
+namespace wikid.find
+
+priv fn paths(f: Found) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in f.results { out.push(r.path.clone()) }
+    out
+}
+
+/// The failure of one search, or nothing.
+priv fn refusal(c: wikid.contract.Contract, o: Options) -> str needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    try { let _ = run(c, o)? } catch { wikid.Failure { message, .. } => return message }
+    ""
+}
+
+test "pages of results add up to the whole ranking" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks } {
+        let c = wikid.repo.load()?
+        for name in ["b", "a", "d", "c"] { wikid.repo.put("wiki/concepts/$name.md", wikid.repo.page("concept", "Needle")) ? }
+        wikid.repo.put("wiki/guides/a.md", wikid.repo.page("guide", "Other").replace("About", "Needle"))?
+        wikid.repo.put("wiki/guides/z.md", wikid.repo.page("guide", "Nothing"))?
+        let all = paths(run(c, Options { limit: 50, query: " needle " })?)
+        // Equal scores keep the order of the paths.
+        assert all == ["wiki/concepts/a.md", "wiki/concepts/b.md", "wiki/concepts/c.md", "wiki/concepts/d.md", "wiki/guides/a.md"]
+        for limit in 1..7 {
+            for offset in 0..8 {
+                let f = run(c, Options { query: "needle", limit, offset })?
+                let from = std.num.min(offset, 5)
+                assert paths(f) == all[from..std.num.min(from + limit, 5)].to_vec() && f.total == 5
+                let next: Option<u64> = if offset + limit < 5 { .Some(offset + limit) } else { .None }
+                assert f.next() == next && f.follow_up.is_some() == next.is_some()
+                if next is .Some(n) {
+                    assert f.follow_up == .Some("wikid --config /repo/wikid.config.json find needle --limit $limit --offset $n")
+                }
+            }
+        }
+    }
+}
+
+test "the next command repeats the filters and quotes them" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks } {
+        let c = wikid.repo.load()?
+        for name in ["a", "b"] { wikid.repo.put("wiki/concepts/$name.md", wikid.repo.page("concept", "It is").replace("status: active", "status: in work"))? }
+        let f = run(c, Options { query: "it's", limit: 1, kind: .Some("concept"), status: .Some("in work") })?
+        let end = "find 'it'\\''s' --limit 1 --offset 1 --type concept --status 'in work'"
+        assert f.follow_up is .Some(more) && more.ends_with(end)
+    }
+}
+
+test "filters let through exactly the pages that have both values" {
+    let kinds: [str; 4] = ["", "concept", "guide", "research"]
+    let states: [str; 4] = ["", "active", "draft", "old"]
+    for picks in wikid.proof.every([4, 4]) {
+        provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks } {
+            let c = wikid.repo.load()?
+            let want: Vec<str> = []
+            for (kind, folder) in [("concept", "concepts"), ("guide", "guides")] {
+                for state in ["active", "draft"] {
+                    let path = "wiki/$folder/$state.md"
+                    wikid.repo.put(path, wikid.repo.page(kind, "Needle").replace("status: active", "status: $state"))?
+                    let is_wanted = (picks[0] == 0 || kinds[picks[0]] == kind) && (picks[1] == 0 || states[picks[1]] == state)
+                    if is_wanted { want.push(path) }
+                }
+            }
+            let o = Options { limit: 50, query: "needle" }
+            if picks[0] > 0 { o.kind = .Some(kinds[picks[0]].clone()) }
+            if picks[1] > 0 { o.status = .Some(states[picks[1]].clone()) }
+            let message = refusal(c, o)
+            if picks[0] == 3 {
+                assert message == "Unknown type \"research\". Valid values: concept, guide"
+            } else if picks[1] == 3 {
+                assert message == "Unknown status \"old\". Valid values: active, draft"
+            } else {
+                wikid.proof.check(paths(run(c, o)?) == want, picks)
+            }
+        }
+    }
+}
+
+test "only the results on this page get their date from Git" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, std.sys.Process.Test, std.sys.Process.Scripted } {
+        let c = wikid.repo.load()?
+        for name in ["a", "b"] { wikid.repo.put("wiki/threads/t/$name.txt", "needle")? }
+        wikid.repo.put(".git/history", "WIKID-DATE:2026-05-05\n\nwiki/threads/t/b.txt\nwiki/threads/t/a.txt\n")?
+        for offset in 0..2 {
+            let f = run(c, Options { query: "needle", limit: 1, offset })?
+            assert f.results.len() == 1 && f.results[0].updated == .Some("2026-05-05")
+        }
+    }
+}
+
+test "a search needs a query and a limit from 1 to 50" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks } {
+        let c = wikid.repo.load()?
+        for limit in 0..60 { assert (refusal(c, Options { query: "x", limit }) == "") == (limit >= 1 && limit <= 50) }
+        for query in ["", " ", "\n\t"] { assert refusal(c, Options { limit: 50, query: query.clone() }) == "Query must not be empty" }
+        assert refusal(c, Options { limit: 50, query: "x", kind: .Some("a") }) == "Unknown type \"a\". Valid values: (none observed)"
+        for query in ["-", "?!"] { assert run(c, Options { limit: 50, query: query.clone() })?.total == 0 }
+    }
+}
+
+test "a title beats a path, a path a summary, a summary a heading and a heading the body" {
+    // The same six words in every page. Only the place of the needle differs.
+    for picks in wikid.proof.every([5, 5]) {
+        if picks[0] >= picks[1] { continue }
+        provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks } {
+            let c = wikid.repo.load()?
+            let want: Vec<str> = []
+            for i in 0..2 {
+                let words: Vec<str> = ["one", "one", "one", "one", "one"]
+                words[picks[i]] = "needle"
+                // The weaker place has the earlier path.
+                let path = "wiki/concepts/${2 - i}-${words[1]}.md"
+                let header = "---\ntype: concept\ntitle: ${words[0]}\n---\n"
+                wikid.repo.put(path, "$header${words[2]}\n\n## ${words[3]}\n\n${words[4]}\n")?
+                want.push(path)
+            }
+            wikid.proof.check(paths(run(c, Options { limit: 50, query: "needle" })?) == want, picks)
+        }
+    }
+}
+
+test "an exact title comes first, then a document, then the rest" {
+    for picks in wikid.proof.every([2, 2]) {
+        provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks } {
+            let c = wikid.repo.load()?
+            let (document, exact) = (picks[0] == 1, picks[1] == 1)
+            // The page repeats the words in every field, so only the rule for exact titles beats it.
+            wikid.repo.put("wiki/concepts/build-cache-build-cache.md", wikid.repo.page("concept", "Build cache and build cache"))?
+            wikid.repo.put("wiki/concepts/plain.md", "---\ntype: concept\ntitle: A text\n---\nFirst.\n\nThe build cache.\n")?
+            if document { wikid.repo.put("PRODUCT.md", "# A text\n\nFirst.\n\nThe build cache.\n")? }
+            if exact { wikid.repo.put("wiki/guides/x.md", "---\ntype: guide\ntitle: build  CACHE\n---\nNo more.\n")? }
+            let got = paths(run(c, Options { limit: 50, query: "build cache" })?)
+            let want: Vec<str> = []
+            if exact { want.push("wiki/guides/x.md") }
+            want.push("wiki/concepts/build-cache-build-cache.md")
+            if document { want.push("PRODUCT.md") }
+            want.push("wiki/concepts/plain.md")
+            wikid.proof.check(got == want, picks)
+        }
+    }
+}
+
+test "the answer names every field once" {
+    let snippet = wikid.snippet.Snippet { path: "p", start_line: 2, end_line: 3, text: "t" }
+    let r = Result { path: "p", kind: "k", title: "T", status: .Some("s"), updated: .None, snippets: [snippet] }
+    let f = Found { query: "q", total: 3, offset: 1, limit: 1, follow_up: .Some("more"), results: [r] }
+    assert f.to_value().encode() == "{\"query\":\"q\",\"totalMatches\":3,\"offset\":1,\"limit\":1,\"nextOffset\":2,\"results\":[{\"path\":\"p\",\"type\":\"k\",\"title\":\"T\",\"status\":\"s\",\"updated\":null,\"snippets\":[{\"path\":\"p\",\"startLine\":2,\"endLine\":3,\"text\":\"t\"}]}],\"followUp\":\"more\"}"
+}

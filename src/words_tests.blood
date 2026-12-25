@@ -1,0 +1,145 @@
+/// Proofs about splitting text and counting words.
+namespace wikid.words
+
+const SYMBOLS: [str; 6] = ["a", "_", "-", "$$", "ä", "—"]
+
+priv fn words_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let w = Words.new(text)
+    while w.next(text) { out.push(text[w.from..w.to].clone()) }
+    out
+}
+
+/// The same rules, one character at a time: words between separators, then the joined names.
+priv fn plain_words(picks: [u64]) -> (Vec<str>, Vec<str>) {
+    let words: Vec<str> = []
+    let names: Vec<str> = []
+    let word = ""
+    for i in picks {
+        let symbol = SYMBOLS[i]
+        if symbol == "a" || symbol == "$$" || symbol == "ä" {
+            word.push(symbol)
+        } else if !word.is_empty() {
+            words.push(std.mem.take(mut word))
+        }
+    }
+    if !word.is_empty() { words.push(word) }
+    // A name is letters, then one or more times an underscore and letters.
+    let run: Vec<str> = [""]
+    for i in 0..picks.len() + 1 {
+        let symbol: str = if i < picks.len() { SYMBOLS[picks[i]].clone() } else { "-" }
+        let last = run.len() - 1
+        if symbol == "a" || symbol == "ä" {
+            run[last].push(symbol)
+        } else if symbol == "_" && !run[last].is_empty() {
+            run.push("")
+        } else {
+            let parts = if run[last].is_empty() { run[..last].to_vec() } else { run.clone() }
+            if parts.len() > 1 { names.push(std.text.join(parts, "_")) }
+            run = [""]
+        }
+    }
+    (words, names)
+}
+
+priv fn splits_plainly(picks: [u64], before: u64, after: u64) -> bool {
+    let text = "${" ".repeat(before)}${wikid.proof.spell(SYMBOLS, picks)}${" ".repeat(after)}"
+    let words: Vec<str> = []
+    let names: Vec<str> = []
+    for w in words_in(text) { if w.contains("_") { names.push(w.clone()) } else { words.push(w.clone()) } }
+    let (plain, joined) = plain_words(picks)
+    words == plain && names == joined
+}
+
+test "words and names are found, whatever surrounds them" {
+    wikid.proof.lists(6, 6) { picks => splits_plainly(picks, 0, 0) }.check()
+}
+
+test "a name may start with any letter" {
+    for c in 0x80..0x3000 {
+        if !wikid.unicode.is_word(c.to_u32()) { continue }
+        let text = ""
+        text.push_char(std.text.Char(c.to_u32()))
+        let letter = text.clone()
+        text.push("_a")
+        assert words_in(text) == [letter, text.clone(), "a"]
+    }
+}
+
+test "blocks of 64 bytes leave no seam" {
+    for before in 58..65 {
+        wikid.proof.lists(6, 4) { picks => splits_plainly(picks, before, 0) && splits_plainly(picks, before, 70) }.check()
+    }
+}
+
+test "every byte is classified the same in a block and at the end of a text" {
+    for byte in 0..256 {
+        for at in 0..64 {
+            let text: Vec<u8> = Vec.filled(64, 'x')
+            text[at] = byte.to_u8()
+            assert stops_in(text, 0) == stops_at_end(text, 0)
+        }
+    }
+}
+
+test "a hash belongs to the word alone" {
+    let seen: Set<u64> = Set.new()
+    let words: u64 = 0
+    // Every length around the 8 and 16 byte steps, with each byte changed in turn.
+    for length in 1..40 {
+        for changed in 0..length + 1 {
+            let word: Vec<u8> = []
+            for i in 0..length { word.push(if i == changed { 'z' } else { 'a' + (i % 20).to_u8() }) }
+            let alone = hash(word, 0, length)
+            let text: Vec<u8> = Vec.filled(3, ' ')
+            for b in word { text.push(b) }
+            for after in 0..20 {
+                assert hash(text, 3, 3 + length) == alone
+                text.push('q' + (after % 5).to_u8())
+            }
+            words += 1
+            assert seen.insert(alone)
+        }
+    }
+    assert seen.len() == words
+}
+
+test "the set counts like a plain set" {
+    // Three hashes that want the last slot, one that wants the first, and a clear.
+    let hashes: [u64; 4] = [0xffff_ffff_0010_0000, 0xffff_ffff_0020_0000, 0xffff_ffff_0030_0000, 0x0000_0000_0010_0000]
+    wikid.proof.lists(5, 7) { picks =>
+        let set = WordSet.new()
+        let plain: Set<u64> = Set.new()
+        let holds = true
+        for i in picks {
+            if i == 4 {
+                set.clear()
+                plain = Set.new()
+            } else if set.insert(hashes[i]) != plain.insert(hashes[i]) {
+                holds = false
+            }
+            if set.count != plain.len() { holds = false }
+        }
+        holds
+    }.check()
+}
+
+test "the set keeps its words while it grows and forgets them when cleared" {
+    let set = WordSet.new()
+    for round in 0..3 {
+        for i in 0..9000 {
+            assert set.insert(std.hash.mix64(i + 1))
+            assert set.count == i + 1
+        }
+        for i in 0..9000 { assert !set.insert(std.hash.mix64(i + 1)) }
+        set.clear()
+        assert set.count == 0
+    }
+    // The round number starts over after about a million texts, with an empty set.
+    let _ = set.insert(std.hash.mix64(7))
+    set.clear()
+    while set.round != 1 { set.clear() }
+    for i in 0..3000 { assert set.insert(std.hash.mix64(i + 1)) }
+    for i in 0..3000 { assert !set.insert(std.hash.mix64(i + 1)) }
+    assert set.count == 3000
+}

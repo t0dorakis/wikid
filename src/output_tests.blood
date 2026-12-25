@@ -1,0 +1,175 @@
+/// Proofs that printed results read back as the same values.
+namespace wikid.output
+
+/// Reads one word the way a POSIX shell does. None when the shell would see anything else.
+priv fn shell_read(line: str) -> Option<str> {
+    let out = ""
+    let b: [u8] = line
+    let at: u64 = 0
+    if b.len() == 0 { return .None }
+    while at < b.len() {
+        if b[at] == '\'' {
+            let end = std.bytes.find_byte(b, at + 1, b.len(), '\'')
+            if end == b.len() { return .None }
+            out.push(line[at + 1..end])
+            at = end + 1
+        } else if b[at] == '\\' && at + 1 < b.len() {
+            out.push(line[at + 1..at + 2])
+            at += 2
+        } else {
+            let special = " \n\t$$`\"\\|&;<>()*?[]#~=%{}!^"
+            if std.bytes.find_byte(special, 0, special.len(), b[at]) < special.len() || b[at] >= 0x80 { return .None }
+            out.push(line[at..at + 1])
+            at += 1
+        }
+    }
+    .Some(out)
+}
+
+test "a shell reads every quoted word back" {
+    wikid.proof.lists(9, 5) { picks =>
+        let s = wikid.proof.spell(["a", "/", " ", "'", "\"", "$$", "\\", "\n", "*"], picks)
+        let word = shell_word(s)
+        let is_bare = !s.is_empty() && wikid.contract.is_kebab(s.replace("/", "a"))
+        shell_read(word) == .Some(s.clone()) && (!is_bare || word == s)
+    }.check()
+    for byte in 1..128 {
+        let text: Vec<u8> = ['a', byte.to_u8()]
+        let s = std.text.from_utf8_lossy(text)
+        let is_bare = std.text.is_ascii_alnum(byte.to_u8()) || "-_./:".contains(s[1..])
+        assert (shell_word(s) == s) == is_bare
+        assert shell_read(shell_word(s)) == .Some(s.clone())
+    }
+}
+
+/// The value that a YAML reader finds at `id`.
+priv fn value_at(doc: yaml.Doc, id: yaml.NodeId) -> std.json.Value {
+    match doc.kind(id) {
+        .Map => {
+            let out = object()
+            let child = doc.first_child(id)
+            while child is .Some(key) {
+                let .Some(value) = doc.next_child(id, key) else { break }
+                out.push(doc.as_str(key) ?? "?", value_at(doc, value))
+                child = doc.next_child(id, value)
+            }
+            out.finish()
+        },
+        .Seq => {
+            let out = std.buf.new<std.json.Value>()
+            for i in 0..doc.child_count(id) {
+                if doc.at(id, i) is .Some(item) { out.push(value_at(doc, item)) }
+            }
+            .List(move out)
+        },
+        _ => {
+            if wikid.frontmatter.text_of(doc, id) is .Some(s) { return .Str(s) }
+            std.json.Value.parse(doc.as_str(id) ?? "") catch { std.json.Bad { .. } => .Str("?") }
+        },
+    }
+}
+
+priv fn reads_back(v: std.json.Value) -> bool {
+    let shown = render(v, .Yaml)
+    let doc = yaml.parse(shown) catch { yaml.Error { .. } => return false }
+    let .Some(root) = doc.root_id() else { return false }
+    let is_same = value_at(doc, root).encode() == v.encode()
+    let json = std.json.Value.parse(render(v, .Json)) catch { std.json.Bad { .. } => return false }
+    is_same && json.encode() == v.encode() && shown.ends_with("\n")
+}
+
+/// `s` as a value, as a list entry, and one level deeper.
+priv fn everywhere(s: str) -> std.json.Value {
+    let inner = object()
+    inner.push("text", .Str(s.clone()))
+    inner.push("list", strings([s.clone(), "end"]))
+    let o = object()
+    o.push("text", .Str(s.clone()))
+    o.push("inner", inner.finish())
+    o.push("after", .Null)
+    o.finish()
+}
+
+test "every text survives YAML and JSON" {
+    let symbols: [str; 12] = ["a", "1", " ", "\n", "\t", ":", "#", "-", "'", "\"", ".", "ä"]
+    wikid.proof.lists(12, 3) { picks => reads_back(everywhere(wikid.proof.spell(symbols, picks))) }.check()
+}
+
+test "line breaks and margins survive YAML" {
+    wikid.proof.lists(4, 6) { picks => reads_back(everywhere(wikid.proof.spell(["a", " ", "\n", "\t"], picks))) }.check()
+}
+
+test "a text has quotes only when it needs them" {
+    // A bare text starts like a word and holds nothing that YAML reads as a mark. Texts of several
+    // lines are blocks, and quotes are for the rest.
+    wikid.proof.lists(9, 5) { picks =>
+        let s = wikid.proof.spell(["a", "7", " ", "\n", "\t", ":", "#", ".", "ä"], picks)
+        let line = "$s "
+        let is_marked = line.contains(": ") || line.contains(" #") || line.contains("\n") || line.contains("\t") || line.ends_with("  ")
+        let starts_well = !picks.is_empty() && [true, true, false, false, false, false, false, true, true].to_vec()[picks[0]]
+        let is_bare = starts_well && !is_marked && wikid.yaml_core.is_string(s) && !s.starts_with("...")
+        let is_block = s.contains("\n") && s.replace("\n", "").replace("\t", "").replace(" ", "") != ""
+        let shown = render(.Str(s.clone()), .Yaml)
+        if is_bare { shown == "$s\n" } else { shown.starts_with(if is_block { "|" } else { "\"" }) }
+    }.check()
+    assert is_plain("a\u{a0}") && !is_plain("a\u{9f}") && !is_plain("a\u{7f}") && is_plain("a~") && !is_plain("...a") && is_literal("!\n") && is_plain("a...")
+}
+
+test "every single character survives YAML" {
+    let c: u32 = 1
+    while c < 0x10010 {
+        let s = "a"
+        s.push_char(std.text.Char(c))
+        for text in [s.clone(), "$s\nb", "${s[1..]}b"] {
+            wikid.proof.expect(reads_back(.Str(text.clone())), "character $c is lost in ${std.json.encode(text)}")
+        }
+        // The odd ones above here are the surrogates and the byte order mark.
+        c = if c == 0x30ff { 0xfe00 } else { c + 1 }
+    }
+}
+
+/// The tree that the choices spell: each one opens a list or an object, or adds a leaf.
+priv fn tree(picks: [u64], mut at: u64, depth: u64) -> std.json.Value {
+    let pick: u64 = if at < picks.len() { picks[at] } else { 0 }
+    at += 1
+    match if depth == 3 { pick % 3 } else { pick } {
+        0 => .Str("leaf"),
+        1 => .Null,
+        2 => .List(std.buf.new<std.json.Value>()),
+        5 => {
+            let out = std.buf.new<std.json.Value>()
+            out.push(tree(picks, mut at, depth + 1))
+            .List(move out)
+        },
+        6 => {
+            let out = object()
+            out.push("one", tree(picks, mut at, depth + 1))
+            out.finish()
+        },
+        3 => {
+            let out = std.buf.new<std.json.Value>()
+            out.push(tree(picks, mut at, depth + 1))
+            out.push(tree(picks, mut at, depth + 1))
+            .List(move out)
+        },
+        _ => {
+            let out = object()
+            out.push("a", tree(picks, mut at, depth + 1))
+            out.push("b", tree(picks, mut at, depth + 1))
+            out.finish()
+        },
+    }
+}
+
+test "every nesting of lists and objects survives" {
+    wikid.proof.lists(7, 5) { picks =>
+        let at: u64 = 0
+        reads_back(tree(picks, mut at, 0))
+    }.check()
+}
+
+test "the layout is two spaces for each level, and one line break at the end" {
+    let v = std.json.Value.parse("{\"a\":{\"b\":[1,{\"c\":\"x\",\"d\":[]},[2,3]],\"e\":\"l1\\n\\nl2\"},\"f\":{}}")?
+    assert render(v, .Yaml) == "a:\n  b:\n    - 1\n    - c: x\n      d: []\n    - - 2\n      - 3\n  e: |-\n    l1\n\n    l2\nf: {}\n"
+    assert render(v, .Json) == "${std.json.encode_pretty(v)}\n" && render(.Null, .Yaml) == "null\n" && render(object().finish(), .Yaml) == "{}\n"
+}

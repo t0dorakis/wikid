@@ -1,0 +1,108 @@
+/// Proofs about reading, writing and walking.
+namespace wikid.files
+
+test "Windows line endings become plain ones and nothing else changes" {
+    let symbols: [str; 4] = ["a", "\r", "\n", "\r\n"]
+    for picks in wikid.proof.every([4, 4, 4, 4, 4]) {
+        provide { std.sys.MemFs } {
+            let text = wikid.proof.spell(symbols, picks)
+            std.sys.write_text("/f", text)?
+            let want = std.text.join(text.split("\r\n"), "\n")
+            wikid.proof.check(read("/f") == .Some(want), picks)
+        }
+    }
+}
+
+test "bytes that aren't text are replaced and missing files are none" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/f", ['a', 0xff, 'b'])?
+        assert read("/f") == .Some("a\u{fffd}b") && read("/none").is_none()
+        std.sys.Fs.make_dir_all("/dir")?
+        assert read("/dir").is_none() && !is_file("/dir") && is_file("/f") && !is_file("/none")
+        assert exists("/dir") && exists("/f") && !exists("/none")
+    }
+}
+
+test "only Windows turns its separators around" {
+    wikid.proof.lists(3, 6) { picks =>
+        let path = wikid.proof.spell(["a", "\\", "/"], picks)
+        portable(path.clone(), false) == path && portable(path.clone(), true) == wikid.proof.spell(["a", "/", "/"], picks)
+    }.check()
+}
+
+test "a new file never replaces another" {
+    provide { std.sys.MemFs } {
+        create("/a/b/c.md", "one", "c.md")?
+        assert read("/a/b/c.md") == .Some("one")
+        for path in ["/a/b/c.md", "/a/b"] {
+            let got: u8 = 0
+            try { create(path, "two", "it")? } catch { wikid.Failure { exit, .. } => { got = exit } }
+            assert got == wikid.EXIT_CONFLICT && read("/a/b/c.md") == .Some("one")
+        }
+        // A file stands where a folder has to be.
+        let got: u8 = 0
+        try { create("/a/b/c.md/d.md", "two", "it")? } catch { wikid.Failure { exit, .. } => { got = exit } }
+        assert got != 0 && read("/a/b/c.md") == .Some("one")
+    }
+}
+
+test "names are the files of one folder and links that stay inside" {
+    let entries: [(str, bool); 7] = [("a.md", true), ("dir", false), ("l1", true), ("l2", false), ("l3", false), ("l4", false), ("z", true)]
+    for picks in wikid.proof.every([2, 2, 2, 2, 2, 2, 2]) {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("/r/d")?
+            std.sys.write_text("/r/in", "")?
+            std.sys.write_text("/out", "")?
+            let want: Vec<str> = []
+            for i in 0..7 {
+                if picks[i] == 0 { continue }
+                let path = "/r/d/${entries[i].0}"
+                match i {
+                    1 => std.sys.Fs.make_dir_all(path)?,
+                    2 => std.sys.Fs.symlink("/r/in", path)?,
+                    3 => std.sys.Fs.symlink("/out", path)?,
+                    4 => std.sys.Fs.symlink("/r/none", path)?,
+                    5 => std.sys.Fs.symlink("/r/d", path)?,
+                    _ => std.sys.write_text(path, "")?,
+                }
+                if entries[i].1 { want.push(entries[i].0.clone()) }
+            }
+            wikid.proof.check(names("/r", "/r/d") == want, picks)
+        }
+    }
+    provide { std.sys.MemFs } { assert names("/r", "/r/none").is_empty() }
+}
+
+test "what can't be looked at doesn't exist" {
+    provide { std.sys.MemFs, std.sys.Fs.Locked } {
+        std.sys.write_text("/locked", "")?
+        std.sys.write_text("/open", "")?
+        assert !exists("/locked") && exists("/open") && read("/locked").is_none()
+    }
+}
+
+test "a walk names the folders it can't read" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/file", "")?
+        for dir in ["/none", "/file"] {
+            let w = Walk { root: "/", covered: [] }
+            w.enter(dir)
+            assert w.unread == [dir.clone()] && w.files.is_empty()
+        }
+    }
+}
+
+test "a walk skips hidden entries only when asked" {
+    for hidden in [false, true] {
+        provide { std.sys.MemFs } {
+            for path in ["/r/.h/a", "/r/.x", "/r/a/.y", "/r/a/b", "/r/c"] { create(path, "", "")? }
+            let w = Walk { root: "/r", skip_hidden: hidden, covered: ["/r"] }
+            w.enter("/r")
+            let all: Vec<str> = if hidden { ["/r/a/b", "/r/c"] } else { ["/r/.h/a", "/r/.x", "/r/a/.y", "/r/a/b", "/r/c"] }
+            assert w.files == all && w.unread.is_empty()
+            let plain = Walk { root: "/r", covered: ["/r"] }
+            plain.enter("/r")
+            assert plain.files.len() == 5
+        }
+    }
+}

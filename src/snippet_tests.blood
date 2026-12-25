@@ -1,0 +1,127 @@
+/// Proofs about the lines that a result shows.
+namespace wikid.snippet
+
+const LINES: [str; 5] = ["", "One.", "two", "three x", "one two"]
+/// The query words in each line, one bit each.
+const FOUND: [u64; 5] = [0, 1, 2, 4, 3]
+
+/// One possible snippet: a source, its lines and the words they hold.
+@derive(Copy)
+priv struct Choice { source: u64, from: u64, to: u64, mask: u64 }
+
+priv fn choice(sources: Vec<Vec<u64>>, source: u64, from: u64, to: u64) -> Choice {
+    let mask: u64 = 0
+    for i in from..to { mask |= FOUND[sources[source][i]] }
+    Choice { source, from, to, mask }
+}
+
+/// The rules of `pick`, one after the other over every line.
+priv fn plain_pick(sources: Vec<Vec<u64>>) -> Vec<Choice> {
+    let first: Option<Choice> = .None
+    for wanted in [2u64, 1] {
+        for s in 0..sources.len() {
+            for i in 0..sources[s].len() {
+                if first.is_none() && FOUND[sources[s][i]].popcount() == wanted {
+                    first = .Some(choice(sources, s, i.saturating_sub(1), std.num.min(i + 2, sources[s].len())))
+                }
+            }
+        }
+    }
+    let .Some(shown) = first else { return [] }
+    let missing: u64 = 7 & ~shown.mask
+    let second: Option<Choice> = .None
+    for wanted in [3u64, 2, 1] {
+        for s in 0..sources.len() {
+            for i in 0..sources[s].len() {
+                let is_shown = s == shown.source && i >= shown.from && i < shown.to
+                if FOUND[sources[s][i]] == 0 || is_shown || second.is_some() { continue }
+                let from = i.saturating_sub(1)
+                let to = std.num.min(i + 2, sources[s].len())
+                if s == shown.source && i >= shown.to { from = std.num.max(from, shown.to) }
+                if s == shown.source && i < shown.from { to = std.num.min(to, shown.from) }
+                let c = choice(sources, s, from, to)
+                if (c.mask & missing).popcount() == wanted { second = .Some(c) }
+            }
+        }
+    }
+    let out: Vec<Choice> = [shown]
+    if second is .Some(c) { out.push(c) }
+    out
+}
+
+priv fn agrees(sources: Vec<Vec<u64>>, hidden: u64) -> bool {
+    let q = wikid.search.Query.parse("one TWO three")
+    let given: Vec<wikid.corpus.Source> = []
+    for s in 0..sources.len() {
+        let lines: Vec<str> = []
+        for _ in 0..hidden { lines.push("one two three") }
+        let from = hidden * 14
+        for i in sources[s] { lines.push(LINES[i].clone()) }
+        given.push(wikid.corpus.Source { path: "p$s", text: std.text.join(lines, "\n"), from })
+    }
+    // Hidden lines count, but show nothing and match nothing.
+    let padded: Vec<Vec<u64>> = []
+    for s in sources {
+        let all: Vec<u64> = Vec.filled(hidden, 0)
+        for i in s { all.push(i) }
+        padded.push(all)
+    }
+    let want = plain_pick(padded)
+    let got = pick(q, given)
+    if got.len() != want.len() { return false }
+    for i in 0..got.len() {
+        let lines: Vec<str> = []
+        for k in want[i].from..want[i].to { lines.push(LINES[padded[want[i].source][k]].clone()) }
+        let is_same = got[i].path == "p${want[i].source}" && got[i].start_line == want[i].from + 1
+            && got[i].end_line == want[i].to && got[i].text == std.text.join(lines, "\n")
+        if !is_same { return false }
+    }
+    true
+}
+
+test "snippets show the best lines and then only new words" {
+    wikid.proof.lists(5, 6) { picks => picks.is_empty() || agrees([picks.clone()], 0) }.check()
+}
+
+test "snippets skip the header but count its lines" {
+    wikid.proof.lists(5, 4) { picks => picks.is_empty() || agrees([picks.clone()], 3) }.check()
+}
+
+test "snippets come from every source of a result" {
+    wikid.proof.combinations([5, 5, 5, 5, 5, 5]) { picks =>
+        agrees([picks[..2].to_vec(), picks[2..5].to_vec(), picks[5..].to_vec()], 0)
+    }.check()
+}
+
+test "a query of 64 words still gets a second snippet" {
+    for count in [62u64, 63, 64] {
+        let words: Vec<str> = []
+        for i in 0..count { words.push("w${i + 100}") }
+        let q = wikid.search.Query.parse(std.text.join(words, " "))
+        let last = "w${count + 99}"
+        let text = "${std.text.join(words[..count - 1].to_vec(), " ")}\n\n\n$last"
+        let got = pick(q, [wikid.corpus.Source { path: "p", text, from: 0 }])
+        assert got.len() == 2 && got[1].text == "\n$last"
+    }
+}
+
+test "a long line is cut to 240 characters around the match" {
+    let q = wikid.search.Query.parse("Key")
+    for length in [239u64, 240, 241, 242, 300, 480] {
+        for at in 0..length - 2 {
+            for letter in ["x", "ä"] {
+                let line = "${letter.repeat(at)} key ${letter.repeat(length)}"
+                line = line[..wikid.unicode.unit_offset(line, length)].clone()
+                if !line.contains("key") { continue }
+                let shown = pick(q, [wikid.corpus.Source { path: "p", text: line.clone(), from: 0 }])[0].text.clone()
+                if length <= 240 {
+                    assert shown == line
+                    continue
+                }
+                assert wikid.unicode.units(shown) == 240 && shown.contains("key")
+                assert shown.starts_with("…") == (at + 1 >= 120) && shown.ends_with("…") == (at + 1 <= length - 120)
+                assert line.contains(shown.replace("…", ""))
+            }
+        }
+    }
+}

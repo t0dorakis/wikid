@@ -1,0 +1,103 @@
+/// Proofs about the event log.
+namespace wikid.chronology
+
+/// The failure of `log new`, or nothing.
+priv fn refusal(c: wikid.contract.Contract, e: Event) -> str needs { std.sys.Fs, std.sys.Clock } {
+    try { let _ = create(c, e)? } catch { wikid.Failure { message, .. } => return message }
+    ""
+}
+
+priv fn event(kind: str, summary: str) -> Event { Event { kind: kind.clone(), summary: summary.clone(), files: [], issue: .None } }
+
+test "an event is stored word for word and passes lint" {
+    let changes: [(str, str); 5] = [("a.md: new", "{\"path\":\"a.md\",\"summary\":\"new\"}"), ("a.md", "{\"path\":\"a.md\",\"summary\":\"\"}"),
+        ("a:b: c", "{\"path\":\"a\",\"summary\":\"b: c\"}"), (" a : ", "{\"path\":\"a\",\"summary\":\"\"}"), (":x", "{\"path\":\"\",\"summary\":\"x\"}")]
+    for picks in wikid.proof.every([5, 6, 2]) {
+        provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.PoolTasks } {
+            let c = wikid.repo.load()?
+            // 1970-01-02T01:02:03.004 and half a millisecond, less what the clock already shows.
+            std.sys.Clock.Test.advance(std.time.Duration { ns: 90_123_004_500_000 - std.sys.Clock.wall().ns })
+            let e = event("research", " Größe \"geprüft\" ")
+            e.files.push(changes[picks[0]].0.clone())
+            let files = changes[picks[0]].1.clone()
+            if picks[1] < 5 {
+                e.files.push(changes[picks[1]].0.clone())
+                files.push(",${changes[picks[1]].1}")
+            }
+            if picks[2] == 1 { e.issue = .Some("o/r#1") }
+            let id = "1970-01-02-010203-research-groesse-geprueft"
+            let out = create(c, e)?
+            assert out.encode() == "{\"path\":\"wiki/log/$id.jsonl\"}"
+            let issue = if picks[2] == 1 { "\"issue\":\"o/r#1\"," } else { "" }
+            let want = "{\"@context\":\"https://schema.org\",\"@type\":\"Action\",\"id\":\"$id\",\"timestamp\":\"1970-01-02T01:02:03.004Z\",\"kind\":\"research\",\"summary\":\"Größe \\\"geprüft\\\"\",$issue\"files\":[$files]}\n"
+            wikid.proof.check(wikid.files.read("/repo/wiki/log/$id.jsonl") == .Some(want), picks)
+            // The same moment and words never write over the first event.
+            assert refusal(c, e) == "wiki/log/$id.jsonl already exists"
+            assert !wikid.lint.run(c).to_text().contains(" log/")
+        }
+    }
+}
+
+test "the name of an event ends after 72 characters and never with a hyphen" {
+    for length in 68..78 {
+        for tail in ["b", " b", " b c"] {
+            provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+                let c = wikid.repo.load()?
+                let summary = "${"a".repeat(length)}$tail"
+                let name = summary.replace(" ", "-")
+                name = name[..std.num.min(name.len(), 72)].clone()
+                if name.ends_with("-") { name = name[..name.len() - 1].clone() }
+                let path = text_at(create(c, event("a", summary))?, "path")
+                assert path == "wiki/log/1970-01-01-000000-a-$name.jsonl"
+            }
+        }
+    }
+}
+
+test "wrong events and a log that is off are refused" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let c = wikid.repo.load()?
+        for kind in ["", "Research", "a b", "-a"] { assert refusal(c, event(kind, "x")) == "--kind must be lowercase kebab-case" }
+        for summary in ["", " \n"] { assert refusal(c, event("a", summary)) == "--summary must not be empty" }
+        assert !wikid.files.exists("/repo/wiki")
+        wikid.repo.put("wikid.config.json", wikid.repo.config().replace("\"enabled\": true", "\"enabled\": false"))?
+        let off = wikid.contract.load(.Some(wikid.repo.CONFIG))?
+        assert refusal(off, event("a", "x")) == "chronology is disabled in the configuration"
+        let code: u8 = 0
+        try { let _ = list(off, 1)? } catch { wikid.Failure { exit, .. } => { code = exit } }
+        assert code == wikid.EXIT_USAGE
+    }
+}
+
+test "the list shows the newest complete events first" {
+    // Two lines in one file and one in another: a day, or a line that isn't a complete event.
+    let broken: [str; 4] = ["", "{", "{\"timestamp\":\"2026-01-09\",\"kind\":\"k\"}", "{\"timestamp\":\"\",\"kind\":\"k\",\"summary\":\"s\"}"]
+    for picks in wikid.proof.every([7, 7, 7, 5]) {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let c = wikid.repo.load()?
+            let lines: Vec<str> = []
+            for i in 0..3 {
+                lines.push(if picks[i] < 4 { broken[picks[i]].clone() } else { "{\"timestamp\":\"2026-01-0${picks[i]}T00:00\",\"kind\":\"k\",\"summary\":\"s$i\"}" })
+            }
+            wikid.repo.put("wiki/log/b.jsonl", "${lines[0]}\n${lines[1]}\n")?
+            wikid.repo.put("wiki/log/a.jsonl", lines[2])?
+            wikid.repo.put("wiki/log/c.txt", "{\"timestamp\":\"2026-01-09\",\"kind\":\"k\",\"summary\":\"no\"}")?
+            wikid.repo.put("wiki/log/deep/d.jsonl", "{\"timestamp\":\"2026-01-09\",\"kind\":\"k\",\"summary\":\"no\"}")?
+            wikid.repo.put("secret.jsonl", "{\"timestamp\":\"2026-01-09\",\"kind\":\"k\",\"summary\":\"no\"}")?
+            std.sys.Fs.symlink("/repo/secret.jsonl", "/repo/wiki/log/e.jsonl")?
+            // Newest first. At the same time, the earlier line wins, then the later path. Empty lines don't count.
+            let want: Vec<str> = []
+            let order: [u64; 3] = if picks[0] == 0 { [0, 1, 2] } else { [0, 2, 1] }
+            for day in [6u64, 5, 4] {
+                for i in order {
+                    if picks[i] != day { continue }
+                    let file = if i == 2 { "a" } else { "b" }
+                    want.push("{\"date\":\"2026-01-0$day\",\"kind\":\"k\",\"summary\":\"s$i\",\"path\":\"wiki/log/$file.jsonl\"}")
+                }
+            }
+            let shown = std.num.min(picks[3], want.len())
+            let got = list(c, picks[3])?.encode()
+            if got != "{\"count\":$shown,\"entries\":[${std.text.join(want[..shown].to_vec(), ",")}]}" { std.test.fail_msg("$picks: $got") }
+        }
+    }
+}

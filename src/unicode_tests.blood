@@ -1,0 +1,117 @@
+/// Proofs about characters and measured text.
+namespace wikid.unicode
+
+/// One to four bytes, white space of both kinds, and an accent.
+const SYMBOLS: [str; 7] = ["a", "ä", "€", "\u{10000}", " ", "\u{a0}", "\n"]
+
+/// The same text as one string per character.
+priv fn letters(picks: [u64]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in picks { out.push(SYMBOLS[i].clone()) }
+    out
+}
+
+priv fn is_blank(letter: str) -> bool { letter == " " || letter == "\u{a0}" || letter == "\n" }
+
+test "decoding gives back every character" {
+    // Everything but the surrogates, which no text holds.
+    let ranges: [(u32, u32); 2] = [(0, 0xd800), (0xe000, 0x110000)]
+    for (from, to) in ranges {
+        for c in from..to {
+            let text = ""
+            text.push_char(std.text.Char(c))
+            let d = decode(text, 0)
+            assert d.c == c && d.len == text.len()
+        }
+    }
+}
+
+test "every character class agrees with a walk through its table" {
+    // Walks the tables from the first range to the last, without the binary search.
+    let separator: u64 = 0
+    let word: u64 = 0
+    let c: u32 = 128
+    while c <= 0x10ffff {
+        while separator < SEPARATORS.len() && c > SEPARATORS[separator + 1] { separator += 2 }
+        while word < WORDS.len() && c > WORDS[word + 1] { word += 2 }
+        assert is_separator(c) == (separator < SEPARATORS.len() && c >= SEPARATORS[separator])
+        assert is_word(c) == (word < WORDS.len() && c >= WORDS[word])
+        assert !(is_separator(c) && is_word(c))
+        c += 1
+    }
+}
+
+test "ASCII separators are white space and Unicode punctuation" {
+    let listed = "\n\r !\"#%&'()*,-./:;?@[\\]_{}"
+    for c in 0..128 {
+        let b = c.to_u8()
+        let is_listed = std.bytes.find_byte(listed, 0, listed.len(), b) < listed.len()
+        assert is_ascii_separator(b) == is_listed && is_separator(c.to_u32()) == is_listed
+        assert is_word(c.to_u32()) == std.text.is_ascii_alnum(b)
+    }
+}
+
+/// Every accented letter below U+0180, after its base.
+const ACCENTED: [str; 19] = [
+    "aÀÁÂÃÄÅàáâãäåĀāĂăĄą", "cÇçĆćĈĉĊċČč", "dĎď", "eÈÉÊËèéêëĒēĔĕĖėĘęĚě", "gĜĝĞğĠġĢģ", "hĤĥ", "iÌÍÎÏìíîïĨĩĪīĬĭĮįİ", "jĴĵ", "kĶķ",
+    "lĹĺĻļĽľ", "nÑñŃńŅņŇň", "oÒÓÔÕÖòóôõöŌōŎŏŐő", "rŔŕŖŗŘř", "sŚśŜŝŞşŠšſ", "tŢţŤť", "uÙÚÛÜùúûüŨũŪūŬŭŮůŰűŲų", "wŴŵ", "yÝýÿŶŷŸ", "zŹźŻżŽž",
+]
+
+test "white space is what JavaScript calls white space" {
+    // Tab, vertical tab, form feed, every space of Unicode, the byte order mark and the line breaks.
+    let spaces = "\t\u{b}\u{c} \u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{202f}\u{205f}\u{3000}\u{feff}\n\r\u{2028}\u{2029}"
+    let known: Set<u32> = Set.new()
+    for c in spaces.chars() {
+        let code: u32 = c
+        let _ = known.insert(code)
+    }
+    for c in 0..0x11000 { assert is_space(c.to_u32()) == known.contains(c.to_u32()) }
+}
+
+test "every accented letter knows its base" {
+    for code in 0x80..0x180 {
+        let c = code.to_u32()
+        let want: Option<u8> = .None
+        for row in ACCENTED { for x in row.chars() { if x == c { want = .Some(row.byte(0)) } } }
+        let got: Option<u8> = if latin_base(c) is .Some(b) { .Some(std.text.ascii_lower(b)) } else { .None }
+        wikid.proof.expect(got == want, "U+${std.text.fmt_hex_u64(code, 4)}")
+    }
+}
+
+test "lengths and offsets count UTF-16 units" {
+    wikid.proof.lists(7, 5) { picks =>
+        let text = wikid.proof.spell(SYMBOLS, picks)
+        let total: u64 = 0
+        let bytes: u64 = 0
+        let holds = true
+        for letter in letters(picks) {
+            // Any unit inside a character leads to the next character.
+            for inside in total + 1..total + units(letter) + 1 {
+                if unit_offset(text, inside) != bytes + letter.len() { holds = false }
+            }
+            total += if letter == "\u{10000}" { 2 } else { 1 }
+            bytes += letter.len()
+        }
+        holds && units(text) == total && unit_offset(text, 0) == 0 && unit_offset(text, total + 9) == text.len()
+    }.check()
+}
+
+test "trimming and collapsing keep the words and their order" {
+    wikid.proof.lists(7, 6) { picks =>
+        let text = wikid.proof.spell(SYMBOLS, picks)
+        let words: Vec<str> = []
+        let is_open = false
+        for letter in letters(picks) {
+            if is_blank(letter) {
+                is_open = false
+            } else {
+                if !is_open { words.push("") }
+                is_open = true
+                words[words.len() - 1].push(letter)
+            }
+        }
+        let inner: str = trim(text).to_owned()
+        let ends_clean = inner.is_empty() || (inner.starts_with(words[0]) && inner.ends_with(words[words.len() - 1]))
+        collapse(text) == std.text.join(words, " ") && collapse(inner) == collapse(text) && ends_clean
+    }.check()
+}
