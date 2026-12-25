@@ -1,0 +1,14 @@
+# Changelog
+
+## 0.1.0 (2026-12-25)
+
+
+### Features
+
+* run on Windows and pack one npm package per platform ([6d0e52f](https://github.com/t0dorakis/wikid/commit/6d0e52f969ab302eb2a62b3378c670e62460820c))
+* search and maintain a Markdown wiki in Blood ([f1adbbe](https://github.com/t0dorakis/wikid/commit/f1adbbe8e266bb761ec069733b152a49b6bdc842))
+
+
+### Bug Fixes
+
+* refuse duplicate header fields and quote every odd character ([eead968](https://github.com/t0dorakis/wikid/commit/eead968d82bb19ee19804cc1e71dfca8f9348a40))
