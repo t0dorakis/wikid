@@ -18,10 +18,18 @@ You need Blood 0.0.22.
 ```sh
 git clone https://github.com/t0dorakis/wikid
 cd wikid
+blood pkg fetch
 blood build -o wikid
 ```
 
 Then move `wikid` to a folder on your `PATH`.
+
+| System | State |
+|---|---|
+| macOS with an Apple chip | Works, all tests pass |
+| Linux on x86 and ARM | Works, all tests pass. The static program also runs on Alpine |
+| Windows on x86 | Works in a trial build, with the same answers as on macOS. Building it needs Microsoft's build tools |
+| macOS with an Intel chip | Doesn't build yet, because of [a Blood issue](https://github.com/anomalyco/blood/issues/179) |
 
 ## Start
 

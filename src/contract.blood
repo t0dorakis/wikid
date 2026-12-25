@@ -113,23 +113,22 @@ priv fn link_from(base: str, target: str) -> str {
 }
 
 priv fn below(base: str, path: str) -> str {
-    if path.len() > base.len() + 1 && path.starts_with(base) && path.byte(base.len()) == '/' {
-        return path[base.len() + 1..].clone()
-    }
     if path == base { return "" }
-    std.path.relative(base, path)
+    if !within(base, path) { return std.path.relative(base, path) }
+    path[base.len() + if base.ends_with("/") { 0 } else { 1 }..].clone()
 }
 
 /// Whether `path` is `base` or lies below it.
 pub fn within(base: str, path: str) -> bool {
-    path == base || base == "/" || (path.len() > base.len() && path.starts_with(base) && path.byte(base.len()) == '/')
+    if !path.starts_with(base) { return false }
+    path.len() == base.len() || base.ends_with("/") || path.byte(base.len()) == '/'
 }
 
 /// `path` with symbolic links followed, when it exists inside `root`.
 pub fn contained(root: str, path: str) -> Option<str> needs { std.sys.Fs } {
     try {
         if !std.sys.Fs.exists(path)? { return .None }
-        let real = std.sys.Fs.resolve(path)?
+        let real = wikid.files.resolve(path)?
         if within(root, real) { .Some(real) } else { .None }
     } catch {
         std.sys.IoError { .. } => .None,
@@ -143,7 +142,7 @@ pub fn load(config: Option<str>) -> Contract needs { std.sys.Fs } fails { wikid.
             if !wikid.files.exists(given) {
                 fail wikid.Failure.usage("cannot resolve the configuration: $given does not exist")
             }
-            std.sys.Fs.resolve(given) catch { e => fail wikid.Failure.usage("cannot resolve $given: ${e.kind}") }
+            wikid.files.resolve(given) catch { e => fail wikid.Failure.usage("cannot resolve $given: ${e.kind}") }
         },
         .None => {
             let .Some(found) = discover()? else {
@@ -163,11 +162,11 @@ pub fn load(config: Option<str>) -> Contract needs { std.sys.Fs } fails { wikid.
 
 /// The nearest configuration in this folder or above it.
 pub fn discover() -> Option<str> needs { std.sys.Fs } fails { wikid.Failure } {
-    let dir = std.sys.Fs.resolve(".") catch { e => fail wikid.Failure.io(e) }
+    let dir = wikid.files.resolve(".") catch { e => fail wikid.Failure.io(e) }
     loop {
         let candidate = std.path.join(dir, CONFIG_NAME)
         if wikid.files.exists(candidate) {
-            let real = std.sys.Fs.resolve(candidate) catch { e => fail wikid.Failure.io(e) }
+            let real = wikid.files.resolve(candidate) catch { e => fail wikid.Failure.io(e) }
             return .Some(real)
         }
         if dir == "/" { return .None }
@@ -441,7 +440,7 @@ priv fn read_sections(mut r: Reader, orient: std.json.Value, page_types: Vec<Pag
 
 /// Resolves `path` below `base` and refuses a link that leads outside it.
 priv fn settle(base: str, path: str, label: str) -> str needs { std.sys.Fs } fails { wikid.Failure } {
-    let real = std.sys.Fs.resolve(std.path.join(base, path)) catch {
+    let real = wikid.files.resolve(std.path.join(base, path)) catch {
         e => fail wikid.Failure.usage("cannot resolve $label: ${e.kind}"),
     }
     if !within(base, real) { fail wikid.Failure.usage("$label resolves outside $base") }
@@ -506,5 +505,6 @@ priv fn check_disjoint(places: Vec<Place>, kind: str) fails { wikid.Failure } {
 test "safe paths and kebab names" {
     assert is_safe_path("wiki/pages") && !is_safe_path("/wiki") && !is_safe_path("a/../b") && !is_safe_path("a//b")
     assert is_kebab("business-context") && !is_kebab("Business") && !is_kebab("a--b") && !is_kebab("a-")
+    assert within("C:/", "C:/wiki") && below("C:/", "C:/wiki") == "wiki" && below("/", "/wiki") == "wiki"
     assert within("/a/b", "/a/b/c") && within("/a/b", "/a/b") && !within("/a/b", "/a/bc")
 }

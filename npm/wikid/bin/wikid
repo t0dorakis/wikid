@@ -1,0 +1,20 @@
+#!/usr/bin/env node
+// Starts the program from the one platform package that the package manager installed.
+const { spawnSync } = require("node:child_process")
+const { constants } = require("node:os")
+
+const name = `@t0dorakis/wikid-${process.platform}-${process.arch}`
+
+try {
+  const program = require.resolve(`${name}/wikid${process.platform === "win32" ? ".exe" : ""}`)
+  const done = spawnSync(program, process.argv.slice(2), { stdio: "inherit" })
+  if (done.error) throw done.error
+  process.exitCode = done.signal ? 128 + constants.signals[done.signal] : done.status
+} catch (error) {
+  console.error(
+    error.code === "MODULE_NOT_FOUND"
+      ? `WikiD needs the package ${name}. Either WikiD has no build for this system, or the install skipped optional dependencies.`
+      : error.message,
+  )
+  process.exitCode = 1
+}

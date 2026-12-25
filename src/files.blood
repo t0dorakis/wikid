@@ -1,11 +1,28 @@
 /// Reads files and walks folders without leaving the repository.
 namespace wikid.files
 
-/// The text of the file at `path`. Bytes that aren't UTF-8 are replaced.
+/// The text of the file at `path`, with `\n` for every `\r\n`. Bytes that aren't UTF-8 are replaced.
 pub fn read(path: str) -> Option<str> needs { std.sys.Fs } {
     let b = std.bytes.Bytes.new()
     try { std.sys.Fs.read_into(path, mut b)? } catch { std.sys.IoError { .. } => return .None }
-    .Some(b.into_str_lossy())
+    let text = b.into_str_lossy()
+    let has_cr = std.bytes.find_byte(text, 0, text.len(), '\r') < text.len()
+    .Some(if has_cr { text.replace("\r\n", "\n") } else { text })
+}
+
+/// The real path behind `path`, always with `/` between folders.
+pub fn resolve(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    portable(std.sys.Fs.resolve(path)?, std.path.host_flavor() is .Windows)
+}
+
+/// Windows accepts both separators and answers with `\\`. Elsewhere `\\` is part of a name.
+priv fn portable(move path: str, windows: bool) -> str {
+    if windows { path.replace("\\", "/") } else { path }
+}
+
+test "Windows paths use one separator" {
+    assert portable("C:\\repo\\wiki", true) == "C:/repo/wiki"
+    assert portable("/repo/a\\b", false) == "/repo/a\\b"
 }
 
 /// Whether anything is at `path`.

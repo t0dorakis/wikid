@@ -1,0 +1,29 @@
+{
+  "name": "@t0dorakis/wikid",
+  "version": "0.1.0",
+  "description": "Fast search and checks for a Markdown wiki in your repository",
+  "keywords": [
+    "wiki",
+    "markdown",
+    "search",
+    "cli",
+    "agents",
+    "documentation"
+  ],
+  "license": "MIT",
+  "author": "Theodor Hillmann",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/t0dorakis/wikid.git",
+    "directory": "npm/wikid"
+  },
+  "bin": {
+    "wikid": "bin/wikid"
+  },
+  "files": [
+    "bin"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}

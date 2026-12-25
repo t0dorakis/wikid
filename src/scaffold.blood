@@ -59,7 +59,7 @@ pub fn run(config: Option<str>, title: Option<str>, dry_run: bool) -> std.json.V
     let c = if has_config {
         wikid.contract.load(config)?
     } else {
-        let here = std.sys.Fs.resolve(".") catch { e => fail wikid.Failure.io(e) }
+        let here = wikid.files.resolve(".") catch { e => fail wikid.Failure.io(e) }
         wikid.contract.parse(STARTER_CONFIG, std.path.join(here, wikid.contract.CONFIG_NAME))?
     }
     let wiki = c.relative(c.wiki.absolute)

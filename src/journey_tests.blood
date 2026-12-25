@@ -134,3 +134,14 @@ test "a wrong configuration is explained" {
         assert message.contains("orient.sections.0.limit: must be a whole number from 1 to 100")
     }
 }
+
+test "a page with Windows line endings counts like any other" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Process.Test, std.tasks.PoolTasks } {
+        start()?
+        let page = "/repo/wiki/concepts/cache.md"
+        let _ = ask(["new", "--type", "concept", "--title", "Cache", "--slug", "cache"], 0)?
+        std.sys.write_text(page, std.sys.Fs.read_text(page)?.replace("\n", "\r\n"))?
+        assert text(ask(["find", "cache"], 0)?, ["results", "0", "path"]) == "wiki/concepts/cache.md"
+        assert text(ask(["lint"], 0)?, ["pages"]) == "1"
+    }
+}
