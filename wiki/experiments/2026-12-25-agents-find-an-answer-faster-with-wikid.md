@@ -69,17 +69,20 @@ The rule for one attempt: keep it when its number improves and nothing else gets
 | 2 | Seven other weights for the ranking: fields, page length, all words matched, word beginnings | MRR from 0.467 to 0.541. The best one puts two more of 35 pages first. | Not kept. The gain is as small as chance. Repeat it with the searches from the other two repositories. |
 | 3 | Only letters and digits form a word. Before, signs such as the backtick belonged to it. | MRR from 0.510 to 0.546, no search without its page. For 80 code names, `find` lists 455 of 455 pages instead of 232. Same speed. | Kept |
 
-State after attempts 1 and 3, with a new migration of all three repositories. Median time of three rounds, without stuck runs:
+State after attempts 1 and 3, with a new migration of all three repositories. Three rounds, without stuck runs:
 
-| Repository | Original | Original with one sentence | WikiD |
-|---|---|---|---|
-| GitLab runbooks, 1,005 documents | - | 10.2 s | 9.1 s |
-| `HHS/simpler-grants-gov`, 287 documents | 9.5 s | 8.8 s | 8.6 s |
-| `agent-swarm`, 626 documents | 11.7 s | 10.1 s | 10.3 s |
+| Repository | | Original | Original with one sentence | WikiD |
+|---|---|---|---|---|
+| GitLab runbooks, 1,005 documents | Median time | - | 10.2 s | 9.1 s |
+| | Fully correct | - | 79 of 82 | 88 of 90 |
+| `HHS/simpler-grants-gov`, 287 documents | Median time | 9.5 s | 8.8 s | 8.6 s |
+| | Fully correct | 78 of 78 | 77 of 78 | 78 of 78 |
+| `agent-swarm`, 626 documents | Median time | 11.4 s | 9.9 s | 10.0 s |
+| | Fully correct | 66 of 69 | 64 of 69 | 63 of 69 |
 
-The original of GitLab already names the folder in its instructions. The rule for the end result isn't met: no difference to the version with one sentence is larger than chance.
+The original of GitLab already names the folder in its instructions. Three of the 26 questions about `agent-swarm` don't count, because the code changed after the document was written and the reference was outdated.
 
-Open: the answers of round 3 and most of round 2 have no verdict yet, because the judge stopped. In round 1, WikiD had 20 of 26 fully correct answers on `agent-swarm`, and the original had 24. Find out whether that is chance.
+The rule for the end result isn't met. No difference to the version with one sentence is larger than chance, in time or in correct answers. Most answers with WikiD now take two calls, one search and one look at the page, and fewer aren't possible while `find` shows only a few lines.
 
 Rules for a fair measurement:
 
@@ -91,6 +94,7 @@ Rules for a fair measurement:
 
 - One sentence in the agent instructions is a strong opponent. Compare with that, and not only with a repository without any hint.
 - A search for `mintToken` missed every page that writes the name only in backticks. The rule came from the default of MiniSearch, which splits at punctuation and not at symbols. Our tests compared WikiD with that rule, so they proved the mistake right. A search that a real agent typed showed it.
+- Check every reference answer against the code. Plans grow old, and agents that read the code were marked wrong for the newer fact.
 - Astra sometimes repeats a piece of a command without end. Stop such a run, repeat it and count it separately. Otherwise it looks like a wrong answer.
 - WikiD reads `.md` files only. The runbooks of `ministryofjustice/modernisation-platform` are `.html.md.erb` templates, so that repository dropped out of the test. Many documentation sites use such endings.
 - Astra copied 28 status words for plans instead of merging them. The setup guide now has a step for that.
