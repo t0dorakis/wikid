@@ -64,7 +64,7 @@ pub const STARTER_CONFIG: str = """
       "requiredSections": ["Symptom", "Diagnosis", "Fix", "Evidence"]
     }
   },
-  "log": { "enabled": true, "folder": "log" },
+  "log": { "enabled": false, "folder": "log" },
   "orient": {
     "sections": [
       { "id": "decisions", "pageType": "decision", "limit": 5 },

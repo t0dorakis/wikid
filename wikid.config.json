@@ -51,7 +51,7 @@
       "requiredSections": ["Symptom", "Diagnosis", "Fix", "Evidence"]
     }
   },
-  "log": { "enabled": false },
+  "log": { "enabled": false, "folder": "log" },
   "orient": {
     "sections": [
       { "id": "decisions", "pageType": "decision", "limit": 5 },

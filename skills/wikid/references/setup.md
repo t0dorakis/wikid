@@ -86,7 +86,7 @@ Always write the full name after `npx`. The short name `wikid` belongs to a diff
       "requiredSections": ["Symptom", "Diagnosis", "Fix", "Evidence"]
     }
   },
-  "log": { "enabled": true, "folder": "log" },
+  "log": { "enabled": false, "folder": "log" },
   "orient": {
     "sections": [
       { "id": "decisions", "pageType": "decision", "limit": 5 },
@@ -107,6 +107,8 @@ Always write the full name after `npx`. The short name `wikid` belongs to a diff
 }
 ```
 
+`sources` lists the pages that a page builds on, and `related` links pages without a stronger reason. Both are optional in a page, and you can remove them.
+
 All folders except `wiki.root` and `documents` count from `wiki.root`.
 
 ## 4. Fit the configuration
@@ -115,7 +117,7 @@ A part that you leave out is off. [schema.json](https://raw.githubusercontent.co
 
 | To do this | Change this |
 |---|---|
-| Turn the event log off | `"log": { "enabled": false }`, or remove `log` |
+| Turn the event log on | `"log": { "enabled": true, "folder": "log" }` |
 | Check documents outside the wiki | `"documents": ["README.md", "GLOSSARY.md"]` |
 | Add a header field | `"fields": { "owner": { "type": "string", "required": true } }` |
 | Add a field to one page type only | The same `fields` inside the page type |
@@ -238,6 +240,8 @@ npx skills add t0dorakis/wikid
 ## 7. Check every commit
 
 Add `npx @t0dorakis/wikid lint` to the pre-commit hook that exists, and to the CI job that every pull request needs. `lint` exits with 1 when it finds an error, and warnings don't fail it.
+
+Run `npm ci` before the check in CI, so that it uses the version from the lock file. Without an installed package, `npx` fetches the newest version.
 
 If there is no hook yet, commit one as `.githooks/pre-commit`, make it executable, and run `git config core.hooksPath .githooks`. Every clone needs that command once, so add it to `AGENTS.md`:
 

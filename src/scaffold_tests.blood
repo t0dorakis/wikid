@@ -65,7 +65,7 @@ test "init without a configuration writes the starter one first" {
 
 test "attributes that aren't text stop init" {
     provide { std.sys.MemFs } {
-        wikid.repo.put("wikid.config.json", STARTER_CONFIG)?
+        wikid.repo.put("wikid.config.json", wikid.repo.fresh_config())?
         std.sys.Fs.write("/repo/.gitattributes", [0xff])?
         let code: u8 = 0
         try { let _ = run(.Some(wikid.repo.CONFIG), .None, false)? } catch { wikid.Failure { exit, .. } => { code = exit } }
