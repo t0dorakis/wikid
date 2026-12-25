@@ -1,4 +1,5 @@
 #!/bin/sh
+PATH="$HOME/.blood/bin:$PATH"
 set -eu
 tools/check.sh
 if ! git diff --cached --quiet -- .github; then tools/check-workflows.sh; fi

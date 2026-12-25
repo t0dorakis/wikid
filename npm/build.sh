@@ -17,16 +17,18 @@ build='
   cp "$HOME/.blood/default/THIRD-PARTY-NOTICES.md" "$1/licenses/blood-third-party.md"
   cp "$HOME/.blood/default/UNICODE-LICENSE.txt" "$1/licenses/unicode.txt"
   if [ -d /licenses ]; then cp /licenses/* "$1/licenses"; fi
-  program() { mkdir -p "$1"; shift; blood build "$@"; }
   blood pkg fetch
   tools/check.sh
-  blood test & jobs=$!
+  # Runs in a copy, because Blood stops a build when another one starts in the same folder.
+  apart() { copy=$(mktemp -d); cp -R . "$copy"; cd "$copy"; "$@"; rm -rf "$copy"; }
+  program() { mkdir -p "$1/$2"; apart blood build --target "$4" -o "$1/$2/$3"; }
+  apart blood test & jobs=$!
   case "$(uname -sm)" in
-    "Darwin arm64") program "$1/darwin-arm64" -o "$1/darwin-arm64/wikid" & jobs="$jobs $!" ;;
-    "Linux aarch64") program "$1/linux-arm64" --target aarch64-unknown-linux-musl -o "$1/linux-arm64/wikid" & jobs="$jobs $!" ;;
+    "Darwin arm64") program "$1" darwin-arm64 wikid macos-arm64 & jobs="$jobs $!" ;;
+    "Linux aarch64") program "$1" linux-arm64 wikid aarch64-unknown-linux-musl & jobs="$jobs $!" ;;
     "Linux x86_64")
-      program "$1/linux-x64" --target x86_64-unknown-linux-musl -o "$1/linux-x64/wikid" & jobs="$jobs $!"
-      program "$1/win32-x64" --target windows-x64 -o "$1/win32-x64/wikid.exe" & jobs="$jobs $!"
+      program "$1" linux-x64 wikid x86_64-unknown-linux-musl & jobs="$jobs $!"
+      program "$1" win32-x64 wikid.exe windows-x64 & jobs="$jobs $!"
       ;;
   esac
   for job in $jobs; do wait "$job"; done
