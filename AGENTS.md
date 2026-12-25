@@ -10,5 +10,5 @@ WikiD is a command line tool in Blood. Read `README.md` for what it does.
 - Search reads all files on every run. Measure with `bench/compare.mjs` before and after a change to `corpus`, `words` or `search`.
 - `src/unicode_tables.blood` is generated. Change `tools/gen-unicode.mjs` instead.
 - Windows matters: open paths with `wikid.files.resolve` and read pages with `wikid.files.read`. They handle `\` and `\r\n`.
-- `npm/build.sh` tests and builds the macOS and Linux programs. `npm/pack.mjs` turns the programs into npm packages, one per platform, so that an install fetches only the program it needs.
+- `npm/build.sh` runs the tests on macOS and Linux and builds every program. The Windows program uses MinGW-w64, so nobody has to accept Microsoft's license. `npm/pack.mjs` turns the programs into npm packages, one per platform, so that an install fetches only the program it needs.
 - Keep the npm packages free of install scripts. pnpm fails an install that has one.

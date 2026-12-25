@@ -28,7 +28,7 @@ Then move `wikid` to a folder on your `PATH`.
 |---|---|
 | macOS with an Apple chip | Works, all tests pass |
 | Linux on x86 and ARM | Works, all tests pass. The static program also runs on Alpine |
-| Windows on x86 | Works in a trial build, with the same answers as on macOS. Building it needs Microsoft's build tools |
+| Windows on x86 | Works, with the same answers as on macOS. `npm/build.sh` builds it with the free MinGW-w64 libraries |
 | macOS with an Intel chip | Doesn't build yet, because of [a Blood issue](https://github.com/anomalyco/blood/issues/179) |
 
 ## Start

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the programs for macOS and Linux from the last commit, and runs the tests on each system.
+# Builds every program from the last commit, and runs the tests on macOS, Linux ARM and Linux x86.
 # Run it on a Mac with an Apple chip and Docker. X64_DOCKER names a Docker host with a real x86
 # processor, because Blood needs AVX2 and the emulator on a Mac doesn't have it:
 # X64_DOCKER=ssh://my-server npm/build.sh <output folder>
@@ -12,22 +12,32 @@ cd "$(dirname "$0")/.."
 source=$(mktemp -d)
 trap 'rm -rf "$source"' EXIT
 git archive HEAD | tar x -C "$source"
-mkdir -p "$out/darwin-arm64"
-(cd "$source" && blood pkg fetch && blood test && blood build -o "$out/darwin-arm64/wikid")
 
-# Tests and builds in a container on the Docker host $1. The program comes back on stdout.
-linux() {
-  mkdir -p "$out/linux-$2"
+macos() {
+  mkdir -p "$out/darwin-arm64"
+  cd "$source"
+  blood pkg fetch
+  blood test
+  blood build -o "$out/darwin-arm64/wikid"
+}
+
+# Tests and builds in a container on the Docker host $1. The results come back on stdout.
+container() {
   docker --host "$1" build -q -t wikid-build npm
-  git archive HEAD | docker --host "$1" run --rm -i wikid-build sh -euc '
+  git archive HEAD | docker --host "$1" run --rm -i -e "NAME=$2" wikid-build sh -euc '
     {
       tar x
       blood pkg fetch
       blood test
-      blood build --target "$(uname -m)-unknown-linux-musl" -o /tmp/wikid
+      mkdir -p "/out/$NAME" /out/win32-x64
+      blood build --target "$(uname -m)-unknown-linux-musl" -o "/out/$NAME/wikid"
+      if [ "$NAME" = linux-x64 ]; then blood build --target windows-x64 -o /out/win32-x64/wikid.exe; fi
+      cp -R /licenses /out/licenses
     } >&2
-    cat /tmp/wikid' >"$out/linux-$2/wikid"
-  chmod +x "$out/linux-$2/wikid"
+    tar c -C /out .' | tar x -C "$out"
 }
-linux "$(docker context inspect --format '{{.Endpoints.docker.Host}}')" arm64
-linux "$X64_DOCKER" x64
+
+macos & a=$!
+container "$(docker context inspect --format '{{.Endpoints.docker.Host}}')" linux-arm64 & b=$!
+container "$X64_DOCKER" linux-x64 & c=$!
+wait $a && wait $b && wait $c
