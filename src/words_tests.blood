@@ -136,8 +136,11 @@ test "the set keeps its words while it grows and forgets them when cleared" {
         assert set.count == 0
     }
     // The round number starts over after about a million texts, with an empty set.
-    let _ = set.insert(std.hash.mix64(7))
-    set.clear()
+    let late = WordSet.new()
+    assert late.insert(7)
+    late.clear()
+    while late.round != 1 { late.clear() }
+    assert late.insert(7) && !late.insert(7)
     while set.round != 1 { set.clear() }
     for i in 0..3000 { assert set.insert(std.hash.mix64(i + 1)) }
     for i in 0..3000 { assert !set.insert(std.hash.mix64(i + 1)) }
