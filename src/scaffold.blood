@@ -3,56 +3,90 @@ namespace wikid.scaffold
 
 const ATTRIBUTES: str = ".gitattributes"
 
+/// The heading of an index page that nobody named.
+pub const TITLE: str = "Knowledge Wiki"
+
+/// Explains to a person or an agent how to fit a new wiki to its repository.
+const GUIDE: str = "https://raw.githubusercontent.com/t0dorakis/wikid/main/skills/wikid/references/setup.md"
+
 /// The configuration a repository starts with when it has none.
 pub const STARTER_CONFIG: str = """
 {
+  "$$schema": "https://raw.githubusercontent.com/t0dorakis/wikid/main/schema.json",
   "version": 1,
-  "repository": { "name": "my-project", "displayName": "My project" },
   "wiki": { "root": "wiki", "schema": "SCHEMA.md", "index": "index.md" },
-  "repositoryContracts": [],
+  "documents": [],
+  "fields": {
+    "title": { "type": "string", "required": true },
+    "type": { "type": "string", "required": true },
+    "created": { "type": "date", "required": true },
+    "updated": { "type": "date", "required": true },
+    "sources": { "type": "pages" }
+  },
+  "relations": ["supersedes", "related"],
   "pageTypes": {
-    "concept": {
-      "folder": "concepts",
-      "datePrefix": false,
-      "sourceList": { "scaffold": true, "required": false }
-    },
     "decision": {
       "folder": "decisions",
       "datePrefix": true,
-      "sourceList": { "scaffold": true, "required": false },
-      "body": {
-        "requiredSections": ["Context", "Decision", "Consequences"],
-        "template": "# {{title}}\\n\\n## Context\\n\\nTODO\\n\\n## Decision\\n\\nTODO\\n\\n## Consequences\\n\\nTODO\\n"
-      }
+      "fields": {
+        "status": {
+          "type": "string",
+          "required": true,
+          "values": ["proposed", "accepted", "rejected", "superseded"],
+          "default": "proposed"
+        }
+      },
+      "requiredSections": ["Context", "Decision", "Consequences"]
     },
-    "guide": {
-      "folder": "guides",
-      "datePrefix": false,
-      "sourceList": { "scaffold": false, "required": false }
-    },
-    "research": {
-      "folder": "research",
+    "experiment": {
+      "folder": "experiments",
       "datePrefix": true,
-      "sourceList": { "scaffold": true, "required": true }
+      "fields": {
+        "status": {
+          "type": "string",
+          "required": true,
+          "values": ["proposed", "running", "validated", "invalidated", "inconclusive", "superseded"],
+          "default": "proposed"
+        }
+      },
+      "requiredSections": ["Problem", "Evidence", "Intervention", "Hypothesis", "Expected outcome", "Measurement", "Learnings"]
+    },
+    "runbook": {
+      "folder": "runbooks",
+      "fields": {
+        "status": {
+          "type": "string",
+          "required": true,
+          "values": ["draft", "active", "superseded", "archived"],
+          "default": "draft"
+        }
+      },
+      "requiredSections": ["Symptom", "Diagnosis", "Fix", "Evidence"]
     }
   },
-  "chronology": {
-    "enabled": true,
-    "path": "log",
-    "vocabulary": { "@context": "https://schema.org", "@type": "Action" }
-  },
-  "artifacts": { "threads": "threads", "visualizations": "visualizations" },
+  "log": { "enabled": true, "folder": "log" },
   "orient": {
     "sections": [
       { "id": "decisions", "pageType": "decision", "limit": 5 },
-      { "id": "guides", "pageType": "guide", "limit": 5 }
-    ],
-    "includeArtifacts": true
+      { "id": "experiments", "pageType": "experiment", "limit": 5 },
+      { "id": "runbooks", "pageType": "runbook", "limit": 5 }
+    ]
+  },
+  "lint": {
+    "rootPages": "error",
+    "unmappedFolders": "error",
+    "duplicateNames": "error",
+    "brokenReferences": "error",
+    "brokenWikilinks": "warn",
+    "ambiguousWikilinks": "error",
+    "supersededPages": "error",
+    "unconnectedPages": "off"
   }
 }
+
 """
 
-/// Creates the wiki, and a configuration when there is none yet.
+/// Creates the configuration and the parts of the wiki that don't exist yet.
 pub fn run(config: Option<str>, title: Option<str>, dry_run: bool) -> std.json.Value
     needs { std.sys.Fs } fails { wikid.Failure } {
     let has_config = config.is_some() || wikid.contract.discover()?.is_some()
@@ -63,48 +97,54 @@ pub fn run(config: Option<str>, title: Option<str>, dry_run: bool) -> std.json.V
         wikid.contract.parse(STARTER_CONFIG, std.path.join(here, wikid.contract.CONFIG_NAME))?
     }
     let wiki = c.relative(c.wiki.absolute)
-    if wikid.files.exists(c.wiki.absolute) { fail wikid.Failure.conflict("$wiki already exists") }
+    let wanted: Vec<(str, str)> = []
+    if !has_config { wanted.push((wikid.contract.CONFIG_NAME.clone(), STARTER_CONFIG.clone())) }
+    if c.index is .Some(index) { wanted.push((c.relative(index.absolute), c.render_index(index.path, title ?? TITLE))) }
+    if c.schema is .Some(schema) { wanted.push((c.relative(schema.absolute), describe(c))) }
+    for folder in c.folders() {
+        if !wikid.files.exists(std.path.join(c.wiki.absolute, folder)) { wanted.push(("$wiki/$folder/.gitkeep", "")) }
+    }
 
     let paths: Vec<str> = []
-    let texts: Vec<str> = []
-    if !has_config {
-        paths.push(wikid.contract.CONFIG_NAME.clone())
-        texts.push(STARTER_CONFIG.clone())
-    }
-    paths.push(c.relative(c.index.absolute))
-    texts.push(c.render_index(title ?? "Knowledge Wiki"))
-    paths.push(c.relative(c.schema.absolute))
-    texts.push("# Wiki Schema\n\nThis is the local knowledge contract for pages under `$wiki/`. Keep the rules for meaning here. `wikid lint` checks the mechanical ones.\n")
-    for folder in c.folders() {
-        paths.push("$wiki/$folder/.gitkeep")
-        texts.push("")
-    }
-    if !dry_run {
-        for i in 0..paths.len() { wikid.files.create(std.path.join(c.root, paths[i]), texts[i], paths[i])? }
+    for (path, text) in wanted {
+        let absolute = std.path.join(c.root, path)
+        if wikid.files.exists(absolute) { continue }
+        paths.push(path.clone())
+        if !dry_run { wikid.files.create(absolute, text, path)? }
     }
     if c.chronology is .Some(log) {
-        if !dry_run { mark_generated(c.root, c.relative(log.absolute))? }
-        paths.push(ATTRIBUTES.clone())
+        if mark_generated(c.root, c.relative(log.absolute), dry_run)? { paths.push(ATTRIBUTES.clone()) }
     }
+    if paths.is_empty() { fail wikid.Failure.conflict("$wiki already has every configured file and folder") }
     let o = wikid.output.object()
     o.push("dryRun", .Bool(dry_run))
     o.push("path", .Str(wiki))
     o.push("files", wikid.output.strings(paths))
     o.push("written", .Bool(!dry_run))
+    o.push("guide", .Str(GUIDE.clone()))
     o.finish()
 }
 
-/// Tells GitHub to fold log files in diffs.
-priv fn mark_generated(root: str, folder: str) needs { std.sys.Fs } fails { wikid.Failure } {
+/// The first text of the schema page, with a place to explain every page type.
+priv fn describe(c: wikid.contract.Contract) -> str {
+    let out = "# Wiki Schema\n\nThis page says what belongs in the wiki. `wikid lint` checks the form of a page, and this page explains its meaning.\n"
+    for t in c.page_types { out.push("\n## ${t.name}\n\nTODO: say when to write a page in `${t.folder}/`.\n") }
+    out
+}
+
+/// Tells GitHub to fold log files in diffs. Returns whether that rule was missing.
+priv fn mark_generated(root: str, folder: str, dry_run: bool) -> bool needs { std.sys.Fs } fails { wikid.Failure } {
     let rule = "$folder/**.jsonl linguist-generated=true"
     let path = std.path.join(root, ATTRIBUTES)
     let text = ""
     try {
         if std.sys.Fs.exists(path)? { text = std.sys.Fs.read_text(path)? }
-        if text.contains(rule) { return }
+        if text.contains(rule) { return false }
+        if dry_run { return true }
         if !text.is_empty() && !text.ends_with("\n") { text.push("\n") }
         text.push("# One file per wiki event. GitHub folds them in diffs.\n$rule\n")
         std.sys.Fs.write_atomic(path, text)?
+        true
     } catch {
         std.sys.IoError { kind, .. } => fail wikid.Failure.runtime("cannot update $ATTRIBUTES: $kind"),
         std.Malformed { .. } => fail wikid.Failure.runtime("cannot update $ATTRIBUTES: not UTF-8 text"),

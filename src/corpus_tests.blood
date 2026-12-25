@@ -4,8 +4,8 @@ namespace wikid.corpus
 /// A file, and the kind of result it makes. None for a file that isn't knowledge.
 const FILES: [(str, str); 32] = [
     ("OTHER.md", ""),
-    ("PRODUCT.md", "contract"),
-    ("wiki/SCHEMA.md", "contract"),
+    ("PRODUCT.md", "document"),
+    ("wiki/SCHEMA.md", "document"),
     ("wiki/concepts/.hidden.md", ""),
     ("wiki/concepts/B.MD", "concept"),
     ("wiki/concepts/_README.md", ""),
@@ -67,7 +67,7 @@ test "all files together are read once each" {
         }
         let corpus = load(wikid.repo.load()?, .None)
         assert paths_and_kinds(corpus) == want
-        assert corpus.kinds() == ["binary-artifact", "concept", "contract", "thread", "visualization"]
+        assert corpus.kinds() == ["binary-artifact", "concept", "document", "thread", "visualization"]
         assert corpus.statuses() == ["active"] && corpus.scans.is_empty()
     }
 }
@@ -87,7 +87,7 @@ test "every text format of a thread is searched, and HTML only by its path" {
 
 test "a page is described by its header first and its text second" {
     for picks in wikid.proof.every([3, 2, 2, 2, 2, 2]) {
-        let header = ["type: concept\n", "type: guide\n", ""][picks[0]].clone()
+        let header = ["type: concept\n", "type: guide\n", "other: 1\n"][picks[0]].clone()
         if picks[1] == 1 { header.push("title: Named\n") }
         if picks[2] == 1 { header.push("status: draft\n") }
         if picks[3] == 1 { header.push("updated: 2026-01-02\ncreated: 2026-01-01\n") }
@@ -96,7 +96,8 @@ test "a page is described by its header first and its text second" {
         provide { std.sys.MemFs, std.tasks.PoolTasks } {
             wikid.repo.put("wiki/concepts/file-name.md", "---\n$header---\n$body")?
             let items = load(wikid.repo.load()?, .None).items
-            if picks[0] != 0 {
+            // A page without a type belongs to its folder. One that claims another type belongs nowhere.
+            if picks[0] == 1 {
                 wikid.proof.check(items.is_empty(), picks)
                 continue
             }

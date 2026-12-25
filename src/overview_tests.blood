@@ -52,7 +52,7 @@ test "a section shows the newest pages, up to its limit, and says how to see the
             let limit = std.num.min(picks[3] + 1, 3)
             let more = if limit < 3 { "wikid --config /repo/wikid.config.json catalog --type decision --limit 50" } else { "null" }
             wikid.proof.check(paths(section, "items") == want[..limit].to_vec() && field(section, ["followUp"]) == more, picks)
-            assert field(v, ["contracts"]) == "[\"PRODUCT.md\",\"wiki/SCHEMA.md\"]" && field(v, ["guides", "items"]) == "[]"
+            assert field(v, ["documents"]) == "[\"PRODUCT.md\",\"wiki/SCHEMA.md\"]" && field(v, ["guides", "items"]) == "[]"
             assert field(v, ["find"]) == "wikid --config /repo/wikid.config.json find \"<topic>\""
         }
     }

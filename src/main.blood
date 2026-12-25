@@ -68,14 +68,16 @@ priv enum Command {
         title: str
         @cli.Command(help: "File name without date and extension (default: from the title)")
         slug: Option<str>
-        @cli.Command(help: "Status of the page", default: "draft")
-        status: str
+        @cli.Command(help: "Status of the page (default: from the configuration)")
+        status: Option<str>
         @cli.Command(value_name: "YYYY-MM-DD", help: "Date of the page (default: today, UTC)")
         date: Option<str>
         @cli.Command(value_name: "SLUG", help: "Page this one is based on; repeat for more")
         source: Vec<str>
         @cli.Command(value_name: "KIND:SLUG", help: "Typed relation; repeat for more")
         relation: Vec<str>
+        @cli.Command(value_name: "NAME=VALUE", help: "Value of another configured field; repeat for more")
+        set: Vec<str>
         @cli.Command(help: "Show the page without writing it")
         dry_run: bool
     }
@@ -172,9 +174,9 @@ priv fn run(move a: Args) -> std.json.Value
             if report.errors() > 0 { fail Failure.lint(report.to_text()) }
             report.to_value()
         },
-        .New { kind, title, slug, status, date, source, relation, dry_run } => {
+        .New { kind, title, slug, status, date, source, relation, set, dry_run } => {
             wikid.page.create(c, wikid.page.Options {
-                kind, title, slug, status, date, sources: source, relations: relation, dry_run,
+                kind, title, slug, status, date, sources: source, relations: relation, fields: set, dry_run,
             })?
         },
         .Log { command: .New { kind, summary, file, issue } } => {

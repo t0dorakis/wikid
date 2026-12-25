@@ -29,7 +29,7 @@ test "a relation names a known kind and a slug" {
         let is_valid = picks[0] < 5 && picks[1] > 0 && picks[2] < 5 && picks[3] > 0
         let given: Vec<str> = ["${starts[picks[0]]}${slugs[picks[1]]}", "${starts[picks[2]]}${slugs[picks[3]]}"]
         try {
-            let lists = parse_relations(given)?
+            let lists = parse_relations(["supersedes", "contradicts", "supports", "extends", "related"], given)?
             let count: u64 = 0
             for list in lists { count += list.len() }
             is_valid && count == 2 && lists[picks[0]][0] == slugs[picks[1]]
@@ -51,7 +51,7 @@ priv fn outcome(c: wikid.contract.Contract, o: Options) -> str needs { std.sys.F
 }
 
 priv fn options(kind: str, title: str) -> Options {
-    Options { kind: kind.clone(), title: title.clone(), slug: .None, status: "draft", date: .None, sources: [], relations: [], dry_run: false }
+    Options { kind: kind.clone(), title: title.clone(), slug: .None, status: .None, date: .None, sources: [], relations: [], fields: [], dry_run: false }
 }
 
 test "every new page passes lint and says what it was told" {
@@ -61,13 +61,13 @@ test "every new page passes lint and says what it was told" {
     let states: [str; 3] = ["draft", "in work: yes", "true"]
     for picks in wikid.proof.every([4, 4, 3, 2, 2, 2]) {
         provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
-            wikid.repo.put("wikid.config.json", wikid.repo.config().replace("[\"PRODUCT.md\"]", "[]"))?
+            wikid.repo.put("wikid.config.json", wikid.repo.fresh_config())?
             let c = wikid.contract.load(.Some(wikid.repo.CONFIG))?
             wikid.repo.put("wiki/SCHEMA.md", "# Schema\n")?
-            wikid.repo.put("wiki/index.md", c.render_index("Map"))?
+            wikid.repo.put("wiki/index.md", c.render_index("index.md", "Map"))?
             wikid.repo.put("wiki/concepts/target.md", wikid.repo.page("concept", "Target"))?
             let o = options(kinds[picks[0]], " ${titles[picks[1]]} ")
-            o.status = states[picks[2]].clone()
+            o.status = .Some(states[picks[2]].clone())
             if picks[3] == 1 { o.relations = ["extends:concepts/target"] }
             if picks[4] == 1 { o.sources = ["concepts/target"] }
             o.dry_run = picks[5] == 1
@@ -81,9 +81,9 @@ test "every new page passes lint and says what it was told" {
             assert wikid.files.exists("/repo/wiki/$slug.md") != o.dry_run
             let parts = wikid.frontmatter.split(text)
             let m = wikid.frontmatter.parse(text[parts.yaml_from..parts.yaml_to])
-            let sources: Vec<str> = if picks[0] != 2 { o.sources.clone() } else { [] }
+            let sources: Vec<str> = o.sources.clone()
             let extends: Vec<str> = if picks[3] == 1 { ["concepts/target"] } else { [] }
-            let holds = m.text("title") == .Some(titles[picks[1]].clone()) && m.text("status") == .Some(o.status.clone())
+            let holds = m.text("title") == .Some(titles[picks[1]].clone()) && m.text("status") == o.status
                 && m.text("type") == .Some(o.kind.clone()) && m.text("created") == .Some("1970-01-01") && m.text("updated") == .Some("1970-01-01")
                 && m.list("sources") == sources && m.relation("extends") == extends && m.relation("related").is_empty()
                 && wikid.frontmatter.title(text[parts.body_from..], "") == titles[picks[1]] && !text.contains("{{")
@@ -128,5 +128,74 @@ test "wrong input creates nothing" {
         o.relations = ["friend:x"]
         assert outcome(c, o) == "64 --relation must be kind:slug, where kind is one of supersedes, contradicts, supports, extends, related; got \"friend:x\""
         assert !wikid.files.exists("/repo/wiki")
+    }
+}
+
+/// A type with one field of each kind, and what a page needs besides.
+const KINDS_CONFIG: str = """
+{
+  "version": 1,
+  "wiki": { "root": "wiki" },
+  "pageTypes": { "note": { "folder": "notes", "fields": {
+    "owner": { "type": "string", "required": true },
+    "state": { "type": "string", "values": ["new", "done"], "default": "new" },
+    "done": { "type": "boolean" },
+    "cost": { "type": "number", "default": 1.5 },
+    "due": { "type": "date" },
+    "tags": { "type": "list", "default": ["a", "b: c"] },
+    "teams": { "type": "list", "required": true, "values": ["web", "app"] },
+    "parts": { "type": "pages" }
+  } } }
+}
+"""
+
+test "a new page holds the given values, then the defaults, and lint accepts it" {
+    let owner = "owner: Ada"
+    for (given, want) in [
+        ("owner=Ada", "$owner\nstate: new\ncost: 1.5\ntags:\n  - \"a\"\n  - \"b: c\"\nteams: []\n"),
+        ("owner=true state=done done=false cost=-2 due=2026-02-28 tags=x=y teams=web teams=app",
+            "owner: \"true\"\nstate: done\ndone: false\ncost: -2\ndue: 2026-02-28\ntags:\n  - \"x=y\"\nteams:\n  - \"web\"\n  - \"app\"\n"),
+    ] {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+            wikid.repo.put("wikid.config.json", KINDS_CONFIG)?
+            let c = wikid.contract.load(.Some(wikid.repo.CONFIG))?
+            let o = options("note", "T")
+            for one in given.split(" ") { o.fields.push(one.clone()) }
+            assert outcome(c, o) == "wiki/notes/t.md"
+            assert (wikid.files.read("/repo/wiki/notes/t.md") ?? "") == "---\n$want---\n# T\n\nTODO\n"
+            let r = wikid.lint.run(c)
+            assert r.findings.is_empty() && r.pages == 1
+        }
+    }
+}
+
+test "a value that the fields don't allow is refused" {
+    for (given, want) in [
+        ("", "a note needs the field owner: add --set owner=VALUE"), ("owner", "--set must be name=value; got \"owner\""),
+        ("=a", "--set must be name=value; got \"=a\""), ("owner=", "owner can't be \"\""), ("owner=a owner=b", "owner takes one value"),
+        ("owner=a state=old", "state can't be \"old\" (allowed: new, done)"), ("owner=a done=yes", "done can't be \"yes\""),
+        ("owner=a cost=much", "cost can't be \"much\""), ("owner=a due=soon", "due can't be \"soon\""), ("owner=a teams=ios", "teams can't be \"ios\" (allowed: web, app)"),
+        ("owner=a color=red", "a note has no field \"color\" (fields: owner, state, done, cost, due, tags, teams, parts)"),
+        ("title=a", "use --title instead of --set title"), ("type=a", "use --type instead of --set type"),
+        ("created=a", "use --date instead of --set created"), ("updated=a", "use --date instead of --set updated"),
+    ] {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+            wikid.repo.put("wikid.config.json", KINDS_CONFIG)?
+            let c = wikid.contract.load(.Some(wikid.repo.CONFIG))?
+            let o = options("note", "T")
+            for one in given.split(" ") { if one != "" { o.fields.push(one.clone()) } }
+            let got = outcome(c, o)
+            wikid.proof.expect(got == "64 $want" && !wikid.files.exists("/repo/wiki"), got)
+        }
+    }
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        wikid.repo.put("wikid.config.json", KINDS_CONFIG.replace("\"required\": true }", "\"required\": false }"))?
+        let c = wikid.contract.load(.Some(wikid.repo.CONFIG))?
+        let o = options("note", "T")
+        o.status = .Some("open")
+        assert outcome(c, o).starts_with("64 a note has no field \"status\"")
+        o.status = .None
+        o.relations = ["related:x"]
+        assert outcome(c, o) == "64 --relation must be kind:slug, where kind is one of (none configured); got \"related:x\""
     }
 }

@@ -6,11 +6,13 @@ pub struct Options {
     pub kind: str
     pub title: str
     pub slug: Option<str>
-    pub status: str
+    pub status: Option<str>
     pub date: Option<str>
     pub sources: Vec<str>
     /// Written as `kind:slug`.
     pub relations: Vec<str>
+    /// Values for other fields, written as `name=value`.
+    pub fields: Vec<str>
     pub dry_run: bool
 }
 
@@ -63,12 +65,12 @@ pub fn create(c: wikid.contract.Contract, o: Options) -> std.json.Value
         },
         .None => std.time.format_date(std.time.utc(std.sys.Clock.wall()).date),
     }
-    let relations = parse_relations(o.relations)?
+    let relations = parse_relations(c.relations, o.relations)?
     let tail = slugify(o.slug.clone() ?? title.clone())
     if t.date_prefix && !tail.starts_with("$date-") { tail = "$date-$tail" }
     let absolute = "${t.absolute}/$tail.md"
     let path = c.relative(absolute)
-    let content = render(t, title, o.status, date, relations, o.sources)
+    let content = render(c, t, title, date, relations, collect(t, o)?)?
 
     if wikid.files.exists(absolute) { fail wikid.Failure.conflict("$path already exists") }
     if !o.dry_run { wikid.files.create(absolute, content, path)? }
@@ -81,24 +83,63 @@ pub fn create(c: wikid.contract.Contract, o: Options) -> std.json.Value
     out.finish()
 }
 
-priv fn parse_relations(given: Vec<str>) -> Vec<Vec<str>> fails { wikid.Failure } {
+priv fn parse_relations(kinds: Vec<str>, given: Vec<str>) -> Vec<Vec<str>> fails { wikid.Failure } {
     let out: Vec<Vec<str>> = []
-    for _ in wikid.contract.RELATION_KINDS { out.push([]) }
+    for _ in kinds { out.push([]) }
     for one in given {
         let found = false
-        for i in 0..wikid.contract.RELATION_KINDS.len() {
-            let start = "${wikid.contract.RELATION_KINDS[i]}:"
+        for i in 0..kinds.len() {
+            let start = "${kinds[i]}:"
             if one.starts_with(start) && one.len() > start.len() {
                 out[i].push(one[start.len()..].clone())
                 found = true
             }
         }
         if !found {
-            let kinds = std.text.join(wikid.contract.RELATION_KINDS.to_vec(), ", ")
-            fail wikid.Failure.usage("--relation must be kind:slug, where kind is one of $kinds; got \"$one\"")
+            let all = if kinds.is_empty() { "(none configured)" } else { std.text.join(kinds, ", ") }
+            fail wikid.Failure.usage("--relation must be kind:slug, where kind is one of $all; got \"$one\"")
         }
     }
     out
+}
+
+/// The given values by field name. Every name must be a field of `t`.
+priv fn collect(t: wikid.contract.PageType, o: Options) -> Map<str, Vec<str>> fails { wikid.Failure } {
+    let out: Map<str, Vec<str>> = Map.new()
+    let given: Vec<(str, str)> = []
+    if o.status is .Some(status) { given.push(("status", status.clone())) }
+    for source in o.sources { given.push(("sources", source.clone())) }
+    for one in o.fields {
+        let split = std.bytes.find_byte(one, 0, one.len(), '=')
+        if split == 0 || split == one.len() { fail wikid.Failure.usage("--set must be name=value; got \"$one\"") }
+        let name: str = one[..split].clone()
+        match name {
+            "title" | "type" => fail wikid.Failure.usage("use --$name instead of --set $name"),
+            "created" | "updated" => fail wikid.Failure.usage("use --date instead of --set $name"),
+            _ => given.push((name, one[split + 1..].clone())),
+        }
+    }
+    for (name, value) in given {
+        let names: Vec<str> = []
+        for f in t.fields {
+            names.push(f.name.clone())
+            if f.name != name { continue }
+            if !f.accepts(value) {
+                fail wikid.Failure.usage("$name can't be \"$value\"${choices(f)}")
+            }
+        }
+        if !names.contains(name) {
+            fail wikid.Failure.usage("a ${t.name} has no field \"$name\" (fields: ${std.text.join(names, ", ")})")
+        }
+        let list = out.get_cloned_str(name) ?? []
+        list.push(value.clone())
+        out.insert(name.clone(), list)
+    }
+    out
+}
+
+priv fn choices(f: wikid.contract.Field) -> str {
+    if f.values.is_empty() { "" } else { " (allowed: ${std.text.join(f.values, ", ")})" }
 }
 
 priv fn push_list(mut out: str, items: Vec<str>, margin: str) {
@@ -110,25 +151,50 @@ priv fn push_list(mut out: str, items: Vec<str>, margin: str) {
     for item in items { out.push("$margin- ${wikid.output.quoted(item)}\n") }
 }
 
+/// Adds the field `f` with its given value, or with its default.
+priv fn push_field(mut out: str, t: wikid.contract.PageType, f: wikid.contract.Field, given: Option<Vec<str>>) fails { wikid.Failure } {
+    let values: Vec<str> = []
+    if given is .Some(list) {
+        values = list.clone()
+    } else if f.default is .Some(v) {
+        if f.is_list() {
+            for i in 0..v.len() { if v.at_view(i) is .Some(item) { values.push(wikid.contract.plain_text(item)) } }
+        } else {
+            values.push(wikid.contract.plain_text(v))
+        }
+    } else if !f.required {
+        return
+    } else if !f.is_list() {
+        fail wikid.Failure.usage("a ${t.name} needs the field ${f.name}: add --set ${f.name}=VALUE${choices(f)}")
+    }
+    out.push("${f.name}:")
+    if f.is_list() {
+        push_list(mut out, values, "  ")
+        return
+    }
+    if values.len() > 1 { fail wikid.Failure.usage("${f.name} takes one value") }
+    let is_bare = f.kind is .Boolean | .Number || wikid.output.is_plain(values[0])
+    out.push(" ${if is_bare { values[0].clone() } else { wikid.output.quoted(values[0]) }}\n")
+}
+
 priv fn render(
-    t: wikid.contract.PageType, title: str, status: str, date: str, relations: Vec<Vec<str>>, sources: Vec<str>,
-) -> str {
-    let shown = if wikid.output.is_plain(status) { status.clone() } else { wikid.output.quoted(status) }
-    let out = "---\ntitle: ${wikid.output.quoted(title)}\ntype: ${t.name}\ncreated: $date\nupdated: $date\n"
-    out.push("status: $shown\nimmutable: false\nrelations:\n")
+    c: wikid.contract.Contract, t: wikid.contract.PageType, title: str, date: str, relations: Vec<Vec<str>>, given: Map<str, Vec<str>>,
+) -> str fails { wikid.Failure } {
+    let out = ""
+    for f in t.fields {
+        match f.name {
+            "title" => out.push("title: ${wikid.output.quoted(title)}\n"),
+            "type" => out.push("type: ${t.name}\n"),
+            "created" | "updated" => out.push("${f.name}: $date\n"),
+            _ => push_field(mut out, t, f, given.get_cloned_str(f.name))?,
+        }
+    }
+    if !relations.is_empty() { out.push("relations:\n") }
     for i in 0..relations.len() {
-        out.push("  ${wikid.contract.RELATION_KINDS[i]}:")
+        out.push("  ${c.relations[i]}:")
         push_list(mut out, relations[i], "    ")
     }
-    if t.scaffold_sources {
-        out.push("sources:")
-        push_list(mut out, sources, "  ")
-    }
-    out.push("---\n")
-    let template = match t.body {
-        .Some(body) => body.template.clone(),
-        .None => "# {{title}}\n\nTODO\n",
-    }
-    out.push(template.replace("{{title}}", title))
+    if !out.is_empty() { out = "---\n$out---\n" }
+    out.push(t.template.replace("{{title}}", title))
     out
 }

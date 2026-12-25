@@ -1,0 +1,72 @@
+{
+  "$schema": "./schema.json",
+  "version": 1,
+  "wiki": { "root": "wiki", "schema": "SCHEMA.md", "index": "index.md" },
+  "documents": ["README.md", "AGENTS.md", "skills/wikid/SKILL.md", "skills/wikid/references/setup.md"],
+  "fields": {
+    "title": { "type": "string", "required": true },
+    "type": { "type": "string", "required": true },
+    "created": { "type": "date", "required": true },
+    "updated": { "type": "date", "required": true },
+    "sources": { "type": "pages" }
+  },
+  "relations": ["supersedes", "related"],
+  "pageTypes": {
+    "decision": {
+      "folder": "decisions",
+      "datePrefix": true,
+      "fields": {
+        "status": {
+          "type": "string",
+          "required": true,
+          "values": ["proposed", "accepted", "rejected", "superseded"],
+          "default": "proposed"
+        }
+      },
+      "requiredSections": ["Context", "Decision", "Consequences"]
+    },
+    "experiment": {
+      "folder": "experiments",
+      "datePrefix": true,
+      "fields": {
+        "status": {
+          "type": "string",
+          "required": true,
+          "values": ["proposed", "running", "validated", "invalidated", "inconclusive", "superseded"],
+          "default": "proposed"
+        }
+      },
+      "requiredSections": ["Problem", "Evidence", "Intervention", "Hypothesis", "Expected outcome", "Measurement", "Learnings"]
+    },
+    "runbook": {
+      "folder": "runbooks",
+      "fields": {
+        "status": {
+          "type": "string",
+          "required": true,
+          "values": ["draft", "active", "superseded", "archived"],
+          "default": "draft"
+        }
+      },
+      "requiredSections": ["Symptom", "Diagnosis", "Fix", "Evidence"]
+    }
+  },
+  "log": { "enabled": false },
+  "orient": {
+    "sections": [
+      { "id": "decisions", "pageType": "decision", "limit": 5 },
+      { "id": "experiments", "pageType": "experiment", "limit": 5 },
+      { "id": "runbooks", "pageType": "runbook", "limit": 5 }
+    ]
+  },
+  "lint": {
+    "rootPages": "error",
+    "unmappedFolders": "error",
+    "duplicateNames": "error",
+    "brokenReferences": "error",
+    "brokenWikilinks": "warn",
+    "ambiguousWikilinks": "error",
+    "supersededPages": "error",
+    "unconnectedPages": "off"
+  }
+}

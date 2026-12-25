@@ -1,10 +1,6 @@
 /// `wikid lint`: checks pages, links, the event log and the index.
 namespace wikid.lint
 
-const WARN_AFTER_DAYS: i64 = 7
-const ERROR_AFTER_DAYS: i64 = 30
-const REQUIRED_FIELDS: [str; 7] = ["title", "type", "created", "updated", "status", "immutable", "relations"]
-
 /// One problem. `at` is a path below the wiki root.
 pub struct Finding { pub is_error: bool, pub at: str, pub message: str }
 
@@ -22,6 +18,12 @@ priv fn error(mut out: Vec<Finding>, at: str, move message: str) {
     out.push(Finding { is_error: true, at: at.clone(), message: move message })
 }
 
+/// Adds a finding, unless the configuration turned its check off.
+priv fn note(mut out: Vec<Finding>, level: wikid.contract.Level, at: str, move message: str) {
+    if level is .Off { return }
+    out.push(Finding { is_error: level is .Error, at: at.clone(), message: move message })
+}
+
 /// One slug named in the metadata.
 priv struct Reference { label: str, target: str }
 
@@ -34,6 +36,7 @@ priv struct Page {
     references: Vec<Reference>
     wikilinks: Vec<str>
     links: Vec<str>
+    status: str
     /// Days since 1970, from the last known date.
     day: Option<i64>
 }
@@ -45,15 +48,19 @@ pub fn run(c: wikid.contract.Contract) -> Report needs { std.sys.Fs, std.sys.Clo
     let pages = std.tasks.par_map_dynamic(paths, 8) { path => read_page(c, path) }
     for p in pages { for f in p.findings { findings.push(f.clone()) } }
     let slugs = Slugs.of(pages)
-    check_unique(slugs, mut findings)
+    check_unique(slugs, c.checks.duplicate_names, mut findings)
     for p in pages {
         for r in p.references {
             if !slugs.known.contains_str(r.target) {
-                error(mut findings, p.path, "${r.label}: \"${r.target}\" does not resolve to any page")
+                note(mut findings, c.checks.broken_references, p.path, "${r.label}: \"${r.target}\" does not resolve to any page")
             }
+            if r.label != "relations.supersedes" { continue }
+            let .Some(i) = slugs.known.get_cloned_str(r.target) else { continue }
+            if pages[i].status == "superseded" { continue }
+            note(mut findings, c.checks.superseded_pages, pages[i].path, "${p.path} supersedes this page, so its status must be superseded")
         }
     }
-    for p in pages { check_wikilinks(p, slugs, mut findings) }
+    for p in pages { check_wikilinks(c.checks, p, slugs, mut findings) }
     let today = std.sys.Clock.wall().ns.div_floor(86_400_000_000_000)
     check_connected(c, pages, slugs, today, mut findings)
     check_log(c, mut findings)
@@ -62,7 +69,15 @@ pub fn run(c: wikid.contract.Contract) -> Report needs { std.sys.Fs, std.sys.Clo
     Report { pages: pages.len(), findings }
 }
 
-/// Every page to check. Markdown right below the wiki root is an error of its own.
+/// Whether `path` is `place`.
+priv fn is_at(place: Option<wikid.contract.Place>, path: str) -> bool { place is .Some(found) && found.path == path }
+
+/// Whether `path` lies in the folder `place`.
+priv fn is_below(place: Option<wikid.contract.Place>, path: str) -> bool {
+    place is .Some(found) && path.starts_with("${found.path}/")
+}
+
+/// Every page to check. Markdown right below the wiki root is a finding of its own.
 priv fn page_paths(c: wikid.contract.Contract, mut findings: Vec<Finding>) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     let walk = wikid.files.Walk { root: c.wiki.absolute.clone(), covered: [c.wiki.absolute.clone()] }
@@ -70,13 +85,13 @@ priv fn page_paths(c: wikid.contract.Contract, mut findings: Vec<Finding>) -> Ve
     for path in walk.unread { error(mut findings, c.wiki_relative(path), "folder cannot be read") }
     for file in walk.files {
         let path = c.wiki_relative(file)
-        if !path.ends_with(".md") || path == c.schema.path || path == c.index.path { continue }
+        if !path.ends_with(".md") || is_at(c.schema, path) || is_at(c.index, path) { continue }
         if !path.contains("/") {
-            error(mut findings, path, "governed Markdown must live in its type folder; the wiki root is structural")
+            note(mut findings, c.checks.root_pages, path, "a page must stand in the folder of its type, not right below the wiki root")
             continue
         }
         let name = std.path.file_name_view(path) ?? ""
-        let is_artifact = path.starts_with("${c.threads.path}/") || path.starts_with("${c.visualizations.path}/")
+        let is_artifact = is_below(c.threads, path) || is_below(c.visualizations, path)
         if name == "_README.md" || name.ends_with(".conversation.md") || is_artifact { continue }
         out.push(path)
     }
@@ -87,13 +102,11 @@ priv fn read_page(c: wikid.contract.Contract, path: str) -> Page needs { std.sys
     let slug: str = path[..path.len() - 3].clone()
     let p = Page {
         path: path.clone(), slug: slug.clone(), tail: (std.path.file_name_view(slug) ?? "").to_owned(),
-        findings: [], references: [], wikilinks: [], links: [], day: .None,
+        findings: [], references: [], wikilinks: [], links: [], status: "", day: .None,
     }
     let expected = c.type_for(path)
     let folder: view str = std.path.parent_view(path) ?? ""
-    if expected.is_none() {
-        error(mut p.findings, path, "governed Markdown folder $folder is not mapped to a page type")
-    }
+    if expected.is_none() { note(mut p.findings, c.checks.unmapped_folders, path, "folder $folder belongs to no page type") }
     let .Some(text) = wikid.files.read(std.path.join(c.wiki.absolute, path)) else {
         error(mut p.findings, path, "page cannot be read")
         return p
@@ -101,13 +114,15 @@ priv fn read_page(c: wikid.contract.Contract, path: str) -> Page needs { std.sys
     let parts = wikid.frontmatter.split(text)
     let body: view str = text[parts.body_from..]
     read_links(body, mut p)
+    // Without the check for foreign folders, their pages only take part in links.
+    let is_foreign = expected.is_none() && c.checks.unmapped_folders is .Off
     if !parts.present {
-        error(mut p.findings, path, "missing frontmatter")
+        if !is_foreign && needs_header(c, path) { error(mut p.findings, path, "missing frontmatter") }
     } else {
         let m = wikid.frontmatter.parse(text[parts.yaml_from..parts.yaml_to])
         if m.error is .Some(why) {
             error(mut p.findings, path, "invalid YAML in frontmatter: $why")
-        } else {
+        } else if !is_foreign {
             check_metadata(c, m, body, mut p)
         }
     }
@@ -130,53 +145,102 @@ priv fn is_slug(b: [u8]) -> bool {
     true
 }
 
-/// The text of a single value, whatever its type.
-priv fn shown(m: wikid.frontmatter.Metadata, key: str) -> Option<str> {
-    let .Some(id) = m.get(key) else { return .None }
-    m.doc.as_str(id)
+/// The fields that the page at `path` can have.
+priv fn fields_for(c: wikid.contract.Contract, path: str) -> Vec<wikid.contract.Field> {
+    if c.type_for(path) is .Some(t) { t.fields.clone() } else { c.fields.clone() }
 }
 
-priv fn boolean(m: wikid.frontmatter.Metadata, key: str) -> Option<bool> {
-    let .Some(id) = m.get(key) else { return .None }
-    if !(m.doc.scalar_style(id) is .Plain) { return .None }
-    match m.doc.as_str(id) ?? "" {
-        "true" | "True" | "TRUE" => .Some(true),
-        "false" | "False" | "FALSE" => .Some(false),
+priv fn needs_header(c: wikid.contract.Contract, path: str) -> bool {
+    for f in fields_for(c, path) { if f.required { return true } }
+    false
+}
+
+/// The text of the plain scalar `id`, which YAML may read as something else than a string.
+priv fn plain(doc: yaml.Doc, id: yaml.NodeId) -> Option<str> {
+    if !(doc.kind(id) is .Scalar) || !(doc.scalar_style(id) is .Plain) { return .None }
+    doc.as_str(id)
+}
+
+/// The value of the field `name`. A null counts as no value.
+priv fn present(m: wikid.frontmatter.Metadata, name: str) -> Option<yaml.NodeId> {
+    let .Some(id) = m.get(name) else { return .None }
+    match plain(m.doc, id) ?? "text" { "" | "~" | "null" | "Null" | "NULL" => .None, _ => .Some(id) }
+}
+
+priv fn boolean(doc: yaml.Doc, id: yaml.NodeId) -> Option<str> {
+    match plain(doc, id) ?? "" {
+        "true" | "True" | "TRUE" => .Some("true"),
+        "false" | "False" | "FALSE" => .Some("false"),
         _ => .None,
     }
 }
 
+/// The text of `id`, when it is a value of the wanted kind.
+priv fn value_of(doc: yaml.Doc, id: yaml.NodeId, kind: wikid.contract.FieldKind) -> Option<str> {
+    match kind {
+        .Boolean => boolean(doc, id),
+        .Number => {
+            let .Some(text) = plain(doc, id) else { return .None }
+            if wikid.yaml_core.is_string(text) || boolean(doc, id).is_some() { .None } else { .Some(text) }
+        },
+        .Date => {
+            let text = wikid.frontmatter.text_of(doc, id) ?? ""
+            if wikid.contract.is_date(text) { .Some(text) } else { .None }
+        },
+        .Text | .List | .Pages => {
+            let text = wikid.frontmatter.text_of(doc, id) ?? ""
+            if text.is_empty() { .None } else { .Some(text) }
+        },
+    }
+}
+
+/// How a message names a value.
+priv fn shown(doc: yaml.Doc, id: yaml.NodeId) -> str {
+    match doc.kind(id) {
+        .Scalar => std.json.encode(doc.as_str(id) ?? ""),
+        .Seq => "a list",
+        _ => "a mapping",
+    }
+}
+
+priv fn check_field(m: wikid.frontmatter.Metadata, f: wikid.contract.Field, mut p: Page) {
+    let path = p.path.clone()
+    let .Some(id) = present(m, f.name) else {
+        if f.required { error(mut p.findings, path, "frontmatter missing required field: ${f.name}") }
+        return
+    }
+    if !f.is_list() {
+        let .Some(text) = value_of(m.doc, id, f.kind) else {
+            let wanted = match f.kind { .Boolean => "true or false", .Number => "a number", .Date => "a date such as 2026-01-31", _ => "a string" }
+            error(mut p.findings, path, "${f.name} must be $wanted (got: ${shown(m.doc, id)})")
+            return
+        }
+        check_value(f, text, mut p)
+        return
+    }
+    if !(m.doc.kind(id) is .Seq) {
+        error(mut p.findings, path, "${f.name} must be a list")
+        return
+    }
+    if f.kind is .Pages { push_references(m.doc, id, f.name, mut p.references) }
+    for i in 0..m.doc.child_count(id) {
+        let text = ""
+        if m.doc.at(id, i) is .Some(item) { if m.doc.resolve(item) is .Some(real) { text = m.doc.as_str(real) ?? "" } }
+        check_value(f, text, mut p)
+    }
+}
+
+/// Checks one value against the list of allowed ones.
+priv fn check_value(f: wikid.contract.Field, text: str, mut p: Page) {
+    if f.values.is_empty() || f.values.contains(text) { return }
+    let path = p.path.clone()
+    error(mut p.findings, path, "${f.name} must be one of ${std.text.join(f.values, ", ")} (got: ${std.json.encode(text)})")
+}
+
 priv fn check_metadata(c: wikid.contract.Contract, m: wikid.frontmatter.Metadata, body: str, mut p: Page) {
     let path = p.path.clone()
-    for key in REQUIRED_FIELDS {
-        if m.get(key).is_none() { error(mut p.findings, path, "frontmatter missing required field: $key") }
-    }
-    let kind = shown(m, "type") ?? ""
-    if !kind.is_empty() {
-        if c.page_type(kind).is_none() {
-            let names: Vec<str> = []
-            for t in c.page_types { names.push(t.name.clone()) }
-            error(mut p.findings, path, "invalid type: \"$kind\" (allowed: ${std.text.join(names, ", ")})")
-        }
-        if c.type_for(path) is .Some(t) {
-            if t.name != kind {
-                let folder: view str = std.path.parent_view(path) ?? ""
-                error(mut p.findings, path, "type mismatch: folder=$folder expects type=${t.name}, got type=$kind")
-            }
-        }
-    }
-    let immutable = boolean(m, "immutable")
-    if immutable.is_none() {
-        let got = match shown(m, "immutable") { .Some(s) => std.json.encode(s), .None => "nothing" }
-        error(mut p.findings, path, "immutable must be boolean (got: $got)")
-    }
-    let own = c.page_type(kind)
-    if own is .Some(t) {
-        if t.must_remain_mutable && immutable != .Some(false) {
-            error(mut p.findings, path, "$kind pages must remain mutable")
-        }
-    }
-    for name in wikid.contract.RELATION_KINDS {
+    for f in fields_for(c, path) { check_field(m, f, mut p) }
+    for name in c.relations {
         let .Some(id) = m.relation_node(name) else { continue }
         if m.doc.kind(id) is .Seq {
             push_references(m.doc, id, "relations.$name", mut p.references)
@@ -184,27 +248,20 @@ priv fn check_metadata(c: wikid.contract.Contract, m: wikid.frontmatter.Metadata
             error(mut p.findings, path, "relations.$name must be a list")
         }
     }
-    let has_sources = false
-    if m.get("sources") is .Some(id) {
-        if m.doc.kind(id) is .Seq {
-            has_sources = true
-            push_references(m.doc, id, "sources", mut p.references)
-        }
-    }
-    if own is .Some(t) {
-        if t.require_sources && !has_sources {
-            error(mut p.findings, path, "$kind page must have a sources: list in frontmatter (may be empty)")
-        }
-        if t.body is .Some(rules) {
-            if immutable != .Some(true) { check_sections(rules.required_sections, body, mut p) }
-        }
-    }
+    p.status = m.text("status") ?? ""
     p.day = wikid.corpus.either(day_of(m, "updated"), day_of(m, "created"))
+    let .Some(t) = c.type_for(path) else { return }
+    let kind = m.text("type") ?? t.name.clone()
+    if kind != t.name {
+        let folder: view str = std.path.parent_view(path) ?? ""
+        error(mut p.findings, path, "type mismatch: folder=$folder expects type=${t.name}, got type=$kind")
+    }
+    let is_immutable = m.get("immutable") is .Some(id) && boolean(m.doc, id) == .Some("true")
+    if !is_immutable { check_sections(t.required_sections, body, mut p) }
 }
 
 priv fn day_of(m: wikid.frontmatter.Metadata, key: str) -> Option<i64> {
     let text = m.text(key) ?? ""
-    if text.len() != 10 { return .None }
     let date = std.time.parse_date(text) catch { std.Malformed { .. } => return .None }
     .Some(std.time.days_from_civil(date))
 }
@@ -299,22 +356,23 @@ priv fn Slugs.resolve(s: Slugs, target: str) -> Vec<str> {
     []
 }
 
-priv fn check_unique(s: Slugs, mut findings: Vec<Finding>) {
+priv fn check_unique(s: Slugs, level: wikid.contract.Level, mut findings: Vec<Finding>) {
     for group in s.groups {
         if group.len() < 2 { continue }
         let tail = std.path.file_name_view(group[0]) ?? ""
         let all = std.text.join(group, ", ")
-        error(mut findings, "(global)", "slug tail \"$tail\" appears in several folders: $all")
+        note(mut findings, level, "(global)", "slug tail \"$tail\" appears in several folders: $all")
     }
 }
 
-priv fn check_wikilinks(p: Page, s: Slugs, mut findings: Vec<Finding>) {
+priv fn check_wikilinks(checks: wikid.contract.Checks, p: Page, s: Slugs, mut findings: Vec<Finding>) {
     for target in p.wikilinks {
         let found = s.resolve(target)
         if found.is_empty() {
-            findings.push(Finding { is_error: false, at: p.path.clone(), message: "broken soft wikilink: [[$target]]" })
+            note(mut findings, checks.broken_wikilinks, p.path, "broken wikilink: [[$target]]")
         } else if found.len() > 1 {
-            error(mut findings, p.path, "ambiguous soft wikilink [[$target]] resolves to: ${std.text.join(found, ", ")}")
+            let all = std.text.join(found, ", ")
+            note(mut findings, checks.ambiguous_wikilinks, p.path, "ambiguous wikilink [[$target]] resolves to: $all")
         }
     }
 }
@@ -365,15 +423,20 @@ priv fn check_connected(
     for i in 0..pages.len() {
         if linked[i] { continue }
         let .Some(day) = pages[i].day else { continue }
-        let age = today - day
-        if age < WARN_AFTER_DAYS { continue }
-        findings.push(Finding {
-            is_error: age >= ERROR_AFTER_DAYS,
-            at: pages[i].path.clone(),
-            message: "disconnected page has no typed relation/source edge or wiki link after $age day(s); connect it or archive/remove it",
-        })
+        if day > today { continue }
+        let age = (today - day).to_u64()
+        let level: wikid.contract.Level = if is_reached(c.checks.error_after, age) {
+            .Error
+        } else if is_reached(c.checks.warn_after, age) {
+            .Warn
+        } else {
+            .Off
+        }
+        note(mut findings, level, pages[i].path, "no page links here and this page links to none, $age day(s) after its last update; add a relation or a link")
     }
 }
+
+priv fn is_reached(limit: Option<u64>, age: u64) -> bool { limit is .Some(days) && age >= days }
 
 priv fn check_log(c: wikid.contract.Contract, mut findings: Vec<Finding>) needs { std.sys.Fs, std.tasks.Tasks } {
     let .Some(log) = c.chronology else { return }
@@ -426,21 +489,20 @@ priv fn is_event_name(name: str) -> bool {
 }
 
 priv fn check_index(c: wikid.contract.Contract, mut findings: Vec<Finding>) needs { std.sys.Fs } {
-    let text = wikid.files.read(c.index.absolute) ?? ""
+    let .Some(index) = c.index else { return }
+    let text = wikid.files.read(index.absolute) ?? ""
     let first = text[..std.bytes.find_byte(text, 0, text.len(), '\n')].clone()
-    let heading = if first.starts_with("# ") { first[2..].clone() } else { c.display_name.clone() }
-    if text != c.render_index(heading) {
-        error(mut findings, c.index.path, "must be the exact sorted map of configured wiki directories and structural files")
-    }
+    let heading = if first.starts_with("# ") { first[2..].clone() } else { wikid.scaffold.TITLE.clone() }
+    let want = c.render_index(index.path, heading)
+    if text != want { error(mut findings, index.path, "must hold exactly this text, below any heading: ${std.json.encode(want)}") }
 }
 
 priv fn check_documents(c: wikid.contract.Contract, mut findings: Vec<Finding>) needs { std.sys.Fs } {
-    let all: Vec<wikid.contract.Place> = [c.schema.clone()]
+    let all: Vec<wikid.contract.Place> = []
+    if c.schema is .Some(schema) { all.push(schema.clone()) }
     for d in c.documents { all.push(d.clone()) }
     for d in all {
-        if !wikid.files.is_file(d.absolute) {
-            error(mut findings, d.path, "configured contract must exist as a regular file")
-        }
+        if !wikid.files.is_file(d.absolute) { error(mut findings, d.path, "configured document doesn't exist") }
     }
 }
 

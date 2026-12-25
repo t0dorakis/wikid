@@ -3,11 +3,45 @@ namespace wikid.contract
 
 pub const CONFIG_NAME: str = "wikid.config.json"
 
-/// The typed relations a page can declare, in output order.
-pub const RELATION_KINDS: [str; 5] = ["supersedes", "contradicts", "supports", "extends", "related"]
+// What each part of the configuration can hold. `schema.json` says the same.
+const CONFIG_KEYS: [str; 11] = [
+    "$$schema", "version", "wiki", "documents", "fields", "relations",
+    "pageTypes", "log", "artifacts", "orient", "lint",
+]
+const WIKI_KEYS: [str; 3] = ["root", "schema", "index"]
+const ARTIFACT_KEYS: [str; 2] = ["threads", "visualizations"]
+const ORIENT_KEYS: [str; 2] = ["sections", "includeArtifacts"]
+const FIELD_KEYS: [str; 4] = ["type", "required", "values", "default"]
+const TYPE_KEYS: [str; 5] = ["folder", "datePrefix", "fields", "requiredSections", "template"]
+const LOG_KEYS: [str; 3] = ["enabled", "folder", "vocabulary"]
+const VOCABULARY_KEYS: [str; 2] = ["@context", "@type"]
+const SECTION_KEYS: [str; 3] = ["id", "pageType", "limit"]
+const AGE_KEYS: [str; 2] = ["warnAfterDays", "errorAfterDays"]
+const LINT_KEYS: [str; 8] = [
+    "rootPages", "unmappedFolders", "duplicateNames", "brokenReferences",
+    "brokenWikilinks", "ambiguousWikilinks", "supersededPages", "unconnectedPages",
+]
 
-/// The body a new page starts with and the sections it must keep.
-pub struct Body { pub required_sections: Vec<str>, pub template: str }
+/// What a header field holds.
+@derive(Copy)
+pub enum FieldKind { Text, Boolean, Number, Date, List, Pages }
+
+/// The names of the kinds, in the order of [[FieldKind]].
+const FIELD_KINDS: [(str, FieldKind); 6] = [
+    ("string", FieldKind.Text), ("boolean", FieldKind.Boolean), ("number", FieldKind.Number),
+    ("date", FieldKind.Date), ("list", FieldKind.List), ("pages", FieldKind.Pages),
+]
+
+/// One field in the header of a page.
+pub struct Field {
+    pub name: str
+    pub kind: FieldKind
+    pub required: bool
+    /// The only values that count, or nothing for any value.
+    pub values: Vec<str>
+    /// What `new` writes when nobody gives a value.
+    pub default: Option<std.json.Value>
+}
 
 /// One kind of page and the folder that holds it.
 pub struct PageType {
@@ -15,10 +49,10 @@ pub struct PageType {
     pub folder: str
     pub absolute: str
     pub date_prefix: bool
-    pub must_remain_mutable: bool
-    pub scaffold_sources: bool
-    pub require_sources: bool
-    pub body: Option<Body>
+    /// The shared fields and the ones of this type.
+    pub fields: Vec<Field>
+    pub required_sections: Vec<str>
+    pub template: str
 }
 
 /// The append-only event log.
@@ -35,22 +69,44 @@ pub struct Section { pub id: str, pub page_type: str, pub limit: u64 }
 /// A path as configured and as resolved on disk.
 pub struct Place { pub path: str, pub absolute: str }
 
+/// How serious a finding is.
+@derive(Copy)
+pub enum Level { Off, Warn, Error }
+
+/// The checks of `lint` that no other part of the configuration decides.
+pub struct Checks {
+    pub root_pages: Level
+    pub unmapped_folders: Level
+    pub duplicate_names: Level
+    pub broken_references: Level
+    pub broken_wikilinks: Level
+    pub ambiguous_wikilinks: Level
+    pub superseded_pages: Level
+    /// The age in days from which a page without any link is a warning, and an error.
+    pub warn_after: Option<u64>
+    pub error_after: Option<u64>
+}
+
 /// A checked configuration with every path resolved.
 pub struct Contract {
     pub root: str
     /// How to call this tool with the same configuration again.
     pub command: str
-    pub display_name: str
     pub wiki: Place
-    pub schema: Place
-    pub index: Place
+    pub schema: Option<Place>
+    pub index: Option<Place>
     pub documents: Vec<Place>
+    /// The fields of a page whose folder belongs to no type.
+    pub fields: Vec<Field>
+    /// The typed relations a page can declare, in output order.
+    pub relations: Vec<str>
     pub page_types: Vec<PageType>
     pub chronology: Option<Chronology>
-    pub threads: Place
-    pub visualizations: Place
+    pub threads: Option<Place>
+    pub visualizations: Option<Place>
     pub sections: Vec<Section>
     pub include_artifacts: bool
+    pub checks: Checks
 }
 
 /// `absolute` relative to the repository root.
@@ -80,7 +136,15 @@ pub fn Contract.type_for(c: Contract, path: str) -> Option<view PageType> {
 pub fn Contract.document_paths(c: Contract) -> Vec<str> {
     let out: Vec<str> = []
     for d in c.documents { out.push(d.path.clone()) }
-    out.push(c.relative(c.schema.absolute))
+    if c.schema is .Some(schema) { out.push(c.relative(schema.absolute)) }
+    out
+}
+
+/// The folders of the threads and the visualizations, as far as there are any.
+pub fn Contract.artifacts(c: Contract) -> Vec<Place> {
+    let out: Vec<Place> = []
+    if c.threads is .Some(place) { out.push(place.clone()) }
+    if c.visualizations is .Some(place) { out.push(place.clone()) }
     out
 }
 
@@ -89,22 +153,23 @@ pub fn Contract.folders(c: Contract) -> Vec<str> {
     let out: Vec<str> = []
     for t in c.page_types { out.push(t.folder.clone()) }
     if c.chronology is .Some(log) { out.push(log.path.clone()) }
-    out.push(c.threads.path.clone())
-    out.push(c.visualizations.path.clone())
+    for place in c.artifacts() { out.push(place.path.clone()) }
     out.sort()
     out
 }
 
-/// The exact text of the wiki's index page.
-pub fn Contract.render_index(c: Contract, heading: str) -> str {
-    let base: view str = std.path.parent_view(c.index.path) ?? "."
+/// The exact text of the index page at `path`.
+pub fn Contract.render_index(c: Contract, path: str, heading: str) -> str {
+    let base: view str = std.path.parent_view(path) ?? "."
     let out = "# $heading\n\n## Directories\n\n"
     for folder in c.folders() {
         let link = std.path.relative_in(.Posix, base, folder)
         out.push("- [$folder/]($link/)\n")
     }
-    let link = std.path.relative_in(.Posix, base, c.schema.path)
-    out.push("\n## Root files\n\n- [${c.schema.path}]($link)\n")
+    if c.schema is .Some(schema) {
+        let link = std.path.relative_in(.Posix, base, schema.path)
+        out.push("\n## Root files\n\n- [${schema.path}]($link)\n")
+    }
     out
 }
 
@@ -225,18 +290,30 @@ priv fn Reader.text(mut r: Reader, v: std.json.Value, at: str, key: str) -> str 
     ""
 }
 
-priv fn Reader.flag(mut r: Reader, v: std.json.Value, at: str, key: str) -> bool {
-    if v.get_view(key) is .Some(found) {
-        if found.as_bool() is .Some(b) { return b }
-    }
+/// The value at `key`, or `otherwise` when there is none.
+priv fn Reader.flag(mut r: Reader, v: std.json.Value, at: str, key: str, otherwise: bool) -> bool {
+    let .Some(found) = v.get_view(key) else { return otherwise }
+    if found.as_bool() is .Some(b) { return b }
     r.add(at_key(at, key), "must be true or false")
-    false
+    otherwise
 }
 
 priv fn Reader.path(mut r: Reader, v: std.json.Value, at: str, key: str) -> Place {
     let path = r.text(v, at, key)
     if !path.is_empty() { r.check_path(path, at_key(at, key)) }
     Place { path, absolute: "" }
+}
+
+/// The path at `key`, if the configuration names one.
+priv fn Reader.maybe_path(mut r: Reader, v: std.json.Value, at: str, key: str) -> Option<Place> {
+    if v.get_view(key).is_some() { .Some(r.path(v, at, key)) } else { .None }
+}
+
+/// The object at `key`, or an empty one. Its keys must be in `allowed`.
+priv fn Reader.part(mut r: Reader, v: std.json.Value, key: str, allowed: [str]) -> std.json.Value {
+    let empty = wikid.output.object().finish()
+    let .Some(found) = v.get_view(key) else { return empty }
+    if r.object(found, key, allowed) { found.to_owned() } else { empty }
 }
 
 priv fn Reader.check_path(mut r: Reader, path: str, at: str) {
@@ -270,18 +347,17 @@ priv fn Reader.name(mut r: Reader, s: str, at: str) {
     if !is_kebab(s) { r.add(at, "must be lowercase kebab-case") }
 }
 
-/// Calls `f` with every element of the list at `key`, or records that it isn't one.
+/// Every element of the list at `key`. No list is an empty one.
 priv fn Reader.list(mut r: Reader, v: std.json.Value, at: str, key: str) -> Vec<std.json.Value> {
     let out: Vec<std.json.Value> = []
-    if v.get_view(key) is .Some(found) {
-        if found.is_array() {
-            for i in 0..found.len() {
-                if found.at_view(i) is .Some(item) { out.push(item.to_owned()) }
-            }
-            return out
-        }
+    let .Some(found) = v.get_view(key) else { return out }
+    if !found.is_array() {
+        r.add(at_key(at, key), "must be a list")
+        return out
     }
-    r.add(at_key(at, key), "must be a list")
+    for i in 0..found.len() {
+        if found.at_view(i) is .Some(item) { out.push(item.to_owned()) }
+    }
     out
 }
 
@@ -292,58 +368,155 @@ priv fn Reader.child(mut r: Reader, v: std.json.Value, at: str, key: str) -> std
 }
 
 priv fn read_contract(mut r: Reader, v: std.json.Value, root: str) -> Contract {
-    let known: [str; 9] = [
-        "$$schema", "version", "repository", "wiki", "repositoryContracts", "pageTypes", "chronology", "artifacts", "orient",
-    ]
-    let _ = r.object(v, "", known)
+    let _ = r.object(v, "", CONFIG_KEYS)
     let version: Option<u64> = if v.get_view("version") is .Some(found) { found.as_u64() } else { .None }
     if version != .Some(1) { r.add("version", "must be 1") }
-
-    let repository = r.child(v, "", "repository")
-    let _ = r.object(repository, "repository", ["name", "displayName"])
-    let _ = r.text(repository, "repository", "name")
-    let display_name = r.text(repository, "repository", "displayName")
-
-    let wiki = r.child(v, "", "wiki")
-    let _ = r.object(wiki, "wiki", ["root", "schema", "index"])
+    let wiki = r.part(v, "wiki", WIKI_KEYS)
 
     let documents: Vec<Place> = []
-    for item in r.list(v, "", "repositoryContracts") {
+    for item in r.list(v, "", "documents") {
         let path = item.as_str() ?? ""
-        r.check_path(path, "repositoryContracts.${documents.len()}")
+        r.check_path(path, "documents.${documents.len()}")
         documents.push(Place { path, absolute: "" })
     }
+    let relations: Vec<str> = []
+    for item in r.list(v, "", "relations") {
+        let name = item.as_str() ?? ""
+        let at = "relations.${relations.len()}"
+        r.name(name, at)
+        if relations.contains(name) { r.add(at, "relations must be unique") }
+        relations.push(name)
+    }
 
-    let types = r.child(v, "", "pageTypes")
-    let page_types = read_page_types(mut r, types)
-    let log = r.child(v, "", "chronology")
-    let chronology = read_chronology(mut r, log)
-    let artifacts = r.child(v, "", "artifacts")
-    let _ = r.object(artifacts, "artifacts", ["threads", "visualizations"])
-    let orient = r.child(v, "", "orient")
-    let _ = r.object(orient, "orient", ["sections", "includeArtifacts"])
+    let fields = read_fields(mut r, v, "", [])
+    let page_types = read_page_types(mut r, v, fields)
+    let chronology = read_chronology(mut r, v)
+    let artifacts = r.part(v, "artifacts", ARTIFACT_KEYS)
+    let orient = r.part(v, "orient", ORIENT_KEYS)
     let sections = read_sections(mut r, orient, page_types)
+    let threads = r.maybe_path(artifacts, "artifacts", "threads")
+    let visualizations = r.maybe_path(artifacts, "artifacts", "visualizations")
+    let has_artifacts = threads.is_some() || visualizations.is_some()
 
     Contract {
         root: root.clone(),
         command: "wikid",
-        display_name,
         wiki: r.path(wiki, "wiki", "root"),
-        schema: r.path(wiki, "wiki", "schema"),
-        index: r.path(wiki, "wiki", "index"),
+        schema: r.maybe_path(wiki, "wiki", "schema"),
+        index: r.maybe_path(wiki, "wiki", "index"),
         documents,
+        fields,
+        relations,
         page_types,
         chronology,
-        threads: r.path(artifacts, "artifacts", "threads"),
-        visualizations: r.path(artifacts, "artifacts", "visualizations"),
+        threads,
+        visualizations,
         sections,
-        include_artifacts: r.flag(orient, "orient", "includeArtifacts"),
+        include_artifacts: r.flag(orient, "orient", "includeArtifacts", true) && has_artifacts,
+        checks: read_checks(mut r, v),
     }
 }
 
-priv fn read_page_types(mut r: Reader, v: std.json.Value) -> Vec<PageType> {
+/// `shared` with the fields of `v` on top. A field with a known name replaces the shared one.
+priv fn read_fields(mut r: Reader, v: std.json.Value, at: str, shared: [Field]) -> Vec<Field> {
+    let out: Vec<Field> = shared.to_vec()
+    let .Some(found) = v.get_view("fields") else { return out }
+    let fields_at = at_key(at, "fields")
+    let .Object { keys, values } = found else {
+        r.add(fields_at, "must be an object")
+        return out
+    }
+    for i in 0..keys.len() {
+        let name: str = keys.get(i).clone()
+        let field_at = "$fields_at.$name"
+        if !is_field_name(name) { r.add(field_at, "must start with a letter and hold only letters, digits, - and _") }
+        if name == "relations" { r.add(field_at, "belongs in the list \"relations\" at the top of the configuration") }
+        if !r.object(values.get(i), field_at, FIELD_KEYS) { continue }
+        let field = read_field(mut r, values.get(i), field_at, name)
+        let place = out.len()
+        for j in 0..out.len() { if out[j].name == field.name { place = j } }
+        if place < out.len() { out[place] = field } else { out.push(field) }
+    }
+    out
+}
+
+priv fn read_field(mut r: Reader, v: std.json.Value, at: str, name: str) -> Field {
+    let wanted = r.text(v, at, "type")
+    let kind: Option<FieldKind> = .None
+    let names: Vec<str> = []
+    for (known, one) in FIELD_KINDS {
+        names.push(known.clone())
+        if known == wanted { kind = .Some(one) }
+    }
+    if kind.is_none() && !wanted.is_empty() { r.add("$at.type", "must be one of ${std.text.join(names, ", ")}") }
+    let values: Vec<str> = []
+    for item in r.list(v, at, "values") {
+        if kind is .Some(one) { if !fits_one(one, item) { r.add("$at.values.${values.len()}", "must be a value of type $wanted") } }
+        values.push(plain_text(item))
+    }
+    let default: Option<std.json.Value> = .None
+    if v.get_view("default") is .Some(found) {
+        if kind is .Some(one) { if !fits(one, found, values) { r.add("$at.default", "must be an allowed value of type $wanted") } }
+        default = .Some(found.to_owned())
+    }
+    Field { name: name.clone(), kind: kind ?? .Text, required: r.flag(v, at, "required", false), values, default }
+}
+
+priv fn is_field_name(s: str) -> bool {
+    let b: [u8] = s
+    for x in b { if !std.text.is_ascii_alnum(x) && x != '-' && x != '_' { return false } }
+    b.len() > 0 && !std.text.is_ascii_digit(b[0]) && b[0] != '-' && b[0] != '_'
+}
+
+/// A string as it is, and any other value as JSON.
+pub fn plain_text(v: std.json.Value) -> str { if v.as_str() is .Some(s) { s.clone() } else { v.encode() } }
+
+/// Whether `text` can be the value of a field of this kind, or one element of a list.
+priv fn holds(kind: FieldKind, text: str) -> bool {
+    match kind {
+        .Boolean => text == "true" || text == "false",
+        .Number => {
+            let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return false }
+            v.as_f64().is_some()
+        },
+        .Date => is_date(text),
+        .Text | .List | .Pages => !text.is_empty(),
+    }
+}
+
+/// Whether the configuration allows `text` as the value of `f`, or as one element of it.
+pub fn Field.accepts(f: Field, text: str) -> bool {
+    holds(f.kind, text) && (f.values.is_empty() || f.values.contains(text))
+}
+
+/// Whether `f` holds several values.
+pub fn Field.is_list(f: Field) -> bool { f.kind is .List | .Pages }
+
+priv fn fits_one(kind: FieldKind, v: std.json.Value) -> bool {
+    (kind is .Boolean | .Number || v.as_str().is_some()) && holds(kind, plain_text(v))
+}
+
+/// Whether `v` is a whole value for a field of this kind with these `values`.
+priv fn fits(kind: FieldKind, v: std.json.Value, values: Vec<str>) -> bool {
+    if !(kind is .List | .Pages) { return fits_one(kind, v) && (values.is_empty() || values.contains(plain_text(v))) }
+    if !v.is_array() { return false }
+    for i in 0..v.len() {
+        let .Some(item) = v.at_view(i) else { return false }
+        if !fits_one(kind, item) || !values.is_empty() && !values.contains(plain_text(item)) { return false }
+    }
+    true
+}
+
+/// Whether `s` is a real day, written as YYYY-MM-DD.
+pub fn is_date(s: str) -> bool {
+    if s.len() != 10 { return false }
+    let _ = std.time.parse_date(s) catch { std.Malformed { .. } => return false }
+    true
+}
+
+priv fn read_page_types(mut r: Reader, config: std.json.Value, shared: Vec<Field>) -> Vec<PageType> {
     let out: Vec<PageType> = []
-    let .Object { keys, values } = v else {
+    let .Object { keys, values } = r.child(config, "", "pageTypes") else {
         r.add("pageTypes", "must be an object")
         return out
     }
@@ -352,76 +525,120 @@ priv fn read_page_types(mut r: Reader, v: std.json.Value) -> Vec<PageType> {
         let name: str = keys.get(i).clone()
         let at = "pageTypes.$name"
         r.name(name, at)
-        if !r.object(values.get(i), at, ["folder", "datePrefix", "mustRemainMutable", "sourceList", "body"]) { continue }
-        let sources = r.child(values.get(i), at, "sourceList")
-        let sources_at = "$at.sourceList"
-        let _ = r.object(sources, sources_at, ["scaffold", "required"])
-        let scaffold_sources = r.flag(sources, sources_at, "scaffold")
-        let require_sources = r.flag(sources, sources_at, "required")
-        if require_sources && !scaffold_sources { r.add(sources_at, "required source lists must also be scaffolded") }
-        let mutable = if values.get(i).get_view("mustRemainMutable").is_some() {
-            r.flag(values.get(i), at, "mustRemainMutable")
-        } else {
-            false
-        }
-        let body: Option<Body> = if values.get(i).get_view("body") is .Some(found) {
-            .Some(read_body(mut r, found, "$at.body"))
-        } else {
-            .None
-        }
+        if !r.object(values.get(i), at, TYPE_KEYS) { continue }
+        let required_sections = read_required_sections(mut r, values.get(i), at)
         out.push(PageType {
             name,
             folder: r.path(values.get(i), at, "folder").path,
             absolute: "",
-            date_prefix: r.flag(values.get(i), at, "datePrefix"),
-            must_remain_mutable: mutable,
-            scaffold_sources,
-            require_sources,
-            body,
+            date_prefix: r.flag(values.get(i), at, "datePrefix", false),
+            fields: read_fields(mut r, values.get(i), at, shared),
+            template: read_template(mut r, values.get(i), at, required_sections),
+            required_sections,
         })
     }
     out
 }
 
-priv fn read_body(mut r: Reader, v: std.json.Value, at: str) -> Body {
-    let _ = r.object(v, at, ["requiredSections", "template"])
-    let template = r.text(v, at, "template")
-    let sections: Vec<str> = []
+priv fn read_required_sections(mut r: Reader, v: std.json.Value, at: str) -> Vec<str> {
+    let out: Vec<str> = []
     let sections_at = "$at.requiredSections"
     for item in r.list(v, at, "requiredSections") {
         let section = item.as_str() ?? ""
         if wikid.unicode.trim(section).is_empty() || section.contains("\n") || section.contains("\r") {
             r.add(sections_at, "required sections must be non-empty single-line H2 names")
-        } else if !template.contains("## $section\n") {
-            r.add("$at.template", "template is missing required section ## $section")
+            continue
         }
-        if sections.contains(section) { r.add(sections_at, "required sections must be unique") }
-        sections.push(section)
+        if out.contains(section) { r.add(sections_at, "required sections must be unique") }
+        out.push(section)
+    }
+    out
+}
+
+/// The body of a new page. Without a template it holds the title and the required sections.
+priv fn read_template(mut r: Reader, v: std.json.Value, at: str, sections: Vec<str>) -> str {
+    if v.get_view("template").is_none() {
+        let out = "# {{title}}\n"
+        for section in sections { out.push("\n## $section\n\nTODO\n") }
+        if sections.is_empty() { out.push("\nTODO\n") }
+        return out
+    }
+    let template = r.text(v, at, "template")
+    for section in sections {
+        if !template.contains("## $section\n") { r.add("$at.template", "template is missing required section ## $section") }
     }
     if template.replace("{{title}}", "").contains("{{") {
         r.add("$at.template", "only the {{title}} template variable is supported")
     }
-    Body { required_sections: sections, template }
+    template
 }
 
-priv fn read_chronology(mut r: Reader, v: std.json.Value) -> Option<Chronology> {
-    if !r.object(v, "chronology", ["enabled", "path", "vocabulary"]) { return .None }
-    if !r.flag(v, "chronology", "enabled") { return .None }
-    let vocabulary = r.child(v, "chronology", "vocabulary")
-    let _ = r.object(vocabulary, "chronology.vocabulary", ["@context", "@type"])
-    .Some(Chronology {
-        path: r.path(v, "chronology", "path").path,
-        absolute: "",
-        context: r.child(vocabulary, "chronology.vocabulary", "@context"),
-        kind: r.text(vocabulary, "chronology.vocabulary", "@type"),
-    })
+priv fn read_chronology(mut r: Reader, config: std.json.Value) -> Option<Chronology> {
+    let .Some(v) = config.get_view("log") else { return .None }
+    if !r.object(v, "log", LOG_KEYS) { return .None }
+    if !r.flag(v, "log", "enabled", true) { return .None }
+    let context: std.json.Value = .Str("https://schema.org")
+    let kind = "Action"
+    if v.get_view("vocabulary") is .Some(vocabulary) {
+        let _ = r.object(vocabulary, "log.vocabulary", VOCABULARY_KEYS)
+        context = r.child(vocabulary, "log.vocabulary", "@context")
+        kind = r.text(vocabulary, "log.vocabulary", "@type")
+    }
+    .Some(Chronology { path: r.path(v, "log", "folder").path, absolute: "", context, kind })
+}
+
+/// The level at `key`, or `otherwise` when there is none.
+priv fn Reader.level(mut r: Reader, v: std.json.Value, key: str, otherwise: Level) -> Level {
+    let .Some(found) = v.get_view(key) else { return otherwise }
+    match found.as_str() ?? "" {
+        "off" => .Off,
+        "warn" => .Warn,
+        "error" => .Error,
+        _ => {
+            r.add("lint.$key", "must be off, warn or error")
+            otherwise
+        },
+    }
+}
+
+priv fn Reader.days(mut r: Reader, v: std.json.Value, key: str) -> Option<u64> {
+    let .Some(found) = v.get_view(key) else { return .None }
+    if found.as_u64().is_none() { r.add("lint.unconnectedPages.$key", "must be a whole number of days") }
+    found.as_u64()
+}
+
+priv fn read_checks(mut r: Reader, config: std.json.Value) -> Checks {
+    let v = r.part(config, "lint", LINT_KEYS)
+    let warn_after: Option<u64> = .None
+    let error_after: Option<u64> = .None
+    if v.get_view("unconnectedPages") is .Some(ages) {
+        let is_off = ages.as_str() is .Some(word) && word == "off"
+        if !is_off && !ages.is_object() {
+            r.add("lint.unconnectedPages", "must be off or an object")
+        } else {
+            if !is_off { let _ = r.object(ages, "lint.unconnectedPages", AGE_KEYS) }
+            warn_after = r.days(ages, "warnAfterDays")
+            error_after = r.days(ages, "errorAfterDays")
+        }
+    }
+    Checks {
+        root_pages: r.level(v, "rootPages", .Error),
+        unmapped_folders: r.level(v, "unmappedFolders", .Error),
+        duplicate_names: r.level(v, "duplicateNames", .Error),
+        broken_references: r.level(v, "brokenReferences", .Error),
+        broken_wikilinks: r.level(v, "brokenWikilinks", .Warn),
+        ambiguous_wikilinks: r.level(v, "ambiguousWikilinks", .Error),
+        superseded_pages: r.level(v, "supersededPages", .Error),
+        warn_after,
+        error_after,
+    }
 }
 
 priv fn read_sections(mut r: Reader, orient: std.json.Value, page_types: Vec<PageType>) -> Vec<Section> {
     let out: Vec<Section> = []
     for item in r.list(orient, "orient", "sections") {
         let at = "orient.sections.${out.len()}"
-        let _ = r.object(item, at, ["id", "pageType", "limit"])
+        let _ = r.object(item, at, SECTION_KEYS)
         let id = r.text(item, at, "id")
         r.name(id, "$at.id")
         for other in out {
@@ -447,38 +664,49 @@ priv fn settle(base: str, path: str, label: str) -> str needs { std.sys.Fs } fai
     real
 }
 
+/// Resolves an optional place below `base`.
+priv fn settle_place(base: str, mut place: Option<Place>, label: str) needs { std.sys.Fs } fails { wikid.Failure } {
+    if std.mem.take(mut place) is .Some(found) {
+        place = .Some(Place { absolute: settle(base, found.path, label)?, path: found.path.clone() })
+    }
+}
+
 priv fn resolve_paths(mut c: Contract) needs { std.sys.Fs } fails { wikid.Failure } {
     c.wiki.absolute = settle(c.root, c.wiki.path, "wiki.root")?
     let wiki = c.wiki.absolute.clone()
-    c.schema.absolute = settle(wiki, c.schema.path, "wiki.schema")?
-    c.index.absolute = settle(wiki, c.index.path, "wiki.index")?
-    c.threads.absolute = settle(wiki, c.threads.path, "artifacts.threads")?
-    c.visualizations.absolute = settle(wiki, c.visualizations.path, "artifacts.visualizations")?
+    settle_place(wiki, mut c.schema, "wiki.schema")?
+    settle_place(wiki, mut c.index, "wiki.index")?
+    settle_place(wiki, mut c.threads, "artifacts.threads")?
+    settle_place(wiki, mut c.visualizations, "artifacts.visualizations")?
     for i in 0..c.documents.len() {
-        c.documents[i].absolute = settle(c.root, c.documents[i].path, "repositoryContracts.${c.documents[i].path}")?
+        c.documents[i].absolute = settle(c.root, c.documents[i].path, "documents.${c.documents[i].path}")?
     }
     for i in 0..c.page_types.len() {
         c.page_types[i].absolute = settle(wiki, c.page_types[i].folder, "pageTypes.${c.page_types[i].name}.folder")?
     }
     if std.mem.take(mut c.chronology) is .Some(found) {
-        let absolute = settle(wiki, found.path, "chronology.path")?
+        let absolute = settle(wiki, found.path, "log.folder")?
         c.chronology = .Some(Chronology { absolute, ..found })
     }
+}
+
+/// Adds `place` under the name `label`, if there is one.
+priv fn push_place(mut out: Vec<Place>, place: Option<Place>, label: str) {
+    if place is .Some(found) { out.push(Place { path: label.clone(), absolute: found.absolute.clone() }) }
 }
 
 priv fn check_overlaps(c: Contract) fails { wikid.Failure } {
     let folders: Vec<Place> = []
     for t in c.page_types { folders.push(Place { path: "pageTypes.${t.name}.folder", absolute: t.absolute.clone() }) }
-    if c.chronology is .Some(log) { folders.push(Place { path: "chronology.path", absolute: log.absolute.clone() }) }
-    folders.push(Place { path: "artifacts.threads", absolute: c.threads.absolute.clone() })
-    folders.push(Place { path: "artifacts.visualizations", absolute: c.visualizations.absolute.clone() })
+    if c.chronology is .Some(log) { folders.push(Place { path: "log.folder", absolute: log.absolute.clone() }) }
+    push_place(mut folders, c.threads, "artifacts.threads")
+    push_place(mut folders, c.visualizations, "artifacts.visualizations")
     check_disjoint(folders, "directory")?
 
-    let files: Vec<Place> = [
-        Place { path: "wiki.schema", absolute: c.schema.absolute.clone() },
-        Place { path: "wiki.index", absolute: c.index.absolute.clone() },
-    ]
-    for d in c.documents { files.push(Place { path: "repositoryContracts.${d.path}", absolute: d.absolute.clone() }) }
+    let files: Vec<Place> = []
+    push_place(mut files, c.schema, "wiki.schema")
+    push_place(mut files, c.index, "wiki.index")
+    for d in c.documents { files.push(Place { path: "documents.${d.path}", absolute: d.absolute.clone() }) }
     check_disjoint(files, "structural file")?
     for f in files {
         for d in folders {

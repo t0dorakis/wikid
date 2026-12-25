@@ -1,0 +1,168 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/t0dorakis/wikid/main/schema.json",
+  "title": "WikiD configuration",
+  "description": "wikid.config.json. Every part except version, wiki and pageTypes is optional, and a part that is left out is off.",
+  "type": "object",
+  "required": ["version", "wiki", "pageTypes"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "wiki": {
+      "description": "Where the wiki is.",
+      "type": "object",
+      "required": ["root"],
+      "additionalProperties": false,
+      "properties": {
+        "root": { "$ref": "#/definitions/path", "description": "Folder of the wiki, from the folder of this file." },
+        "schema": { "$ref": "#/definitions/path", "description": "Page below the root that explains what belongs in the wiki. lint demands that it exists." },
+        "index": { "$ref": "#/definitions/path", "description": "Page below the root that links every folder. lint demands its exact text." }
+      }
+    },
+    "documents": {
+      "description": "Files outside the wiki that also count as knowledge, such as README.md or GLOSSARY.md. find and orient include them, and lint demands that they exist.",
+      "type": "array",
+      "items": { "$ref": "#/definitions/path" }
+    },
+    "fields": { "$ref": "#/definitions/fields", "description": "Header fields of every page, in the order in which new writes them." },
+    "relations": {
+      "description": "Kinds of links that a page can declare below relations: in its header. supersedes has a meaning for lint, see supersededPages.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/definitions/name" }
+    },
+    "pageTypes": {
+      "description": "The kinds of pages. The folder of a page decides its type.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/definitions/name" },
+      "additionalProperties": { "$ref": "#/definitions/pageType" }
+    },
+    "log": {
+      "description": "Event log with one JSONL file per event. Without this part there is no log.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "folder": { "$ref": "#/definitions/path", "description": "Folder below the root. Required when the log is on." },
+        "vocabulary": {
+          "description": "JSON-LD terms of every event.",
+          "type": "object",
+          "required": ["@context", "@type"],
+          "additionalProperties": false,
+          "properties": {
+            "@context": { "default": "https://schema.org" },
+            "@type": { "type": "string", "minLength": 1, "default": "Action" }
+          }
+        }
+      },
+      "if": { "properties": { "enabled": { "const": true } } },
+      "then": { "required": ["folder"] }
+    },
+    "artifacts": {
+      "description": "Folders below the root for files that aren't pages. find includes them, and lint leaves them alone.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threads": { "$ref": "#/definitions/path", "description": "Working material, with one folder per topic. Any kind of file." },
+        "visualizations": { "$ref": "#/definitions/path", "description": "HTML pages." }
+      }
+    },
+    "orient": {
+      "description": "What orient shows besides the documents.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "pageType", "limit"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/definitions/name" },
+              "pageType": { "$ref": "#/definitions/name", "description": "A key of pageTypes. The newest pages come first." },
+              "limit": { "type": "integer", "minimum": 1, "maximum": 100 }
+            }
+          }
+        },
+        "includeArtifacts": { "type": "boolean", "default": true, "description": "Whether the newest artifacts show." }
+      }
+    },
+    "lint": {
+      "description": "Levels of the checks that no other part decides. A warning doesn't fail the run.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rootPages": { "$ref": "#/definitions/level", "default": "error", "description": "Markdown right below the root." },
+        "unmappedFolders": { "$ref": "#/definitions/level", "default": "error", "description": "Markdown in a folder that belongs to no page type." },
+        "duplicateNames": { "$ref": "#/definitions/level", "default": "error", "description": "The same file name in several folders." },
+        "brokenReferences": { "$ref": "#/definitions/level", "default": "error", "description": "A relation, or a field of type pages, that names no page." },
+        "brokenWikilinks": { "$ref": "#/definitions/level", "default": "warn", "description": "[[name]] without such a page." },
+        "ambiguousWikilinks": { "$ref": "#/definitions/level", "default": "error", "description": "[[name]] that fits several pages." },
+        "supersededPages": { "$ref": "#/definitions/level", "default": "error", "description": "A page that another one supersedes, while its status is not superseded." },
+        "unconnectedPages": {
+          "description": "Pages without any link to or from another page, by the days since their last update. A relation, a field of type pages, [[name]] and a Markdown link count as links.",
+          "default": "off",
+          "oneOf": [
+            { "const": "off" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "warnAfterDays": { "type": "integer", "minimum": 0 },
+                "errorAfterDays": { "type": "integer", "minimum": 0 }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "definitions": {
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*[\\\\\\n])(?!.*//)(?!(?:.*/)?\\.{1,2}(?:/|$))[^/]+(?:/[^/]+)*$"
+    },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$" },
+    "level": { "enum": ["off", "warn", "error"] },
+    "fields": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_-]*$", "not": { "const": "relations" } },
+      "additionalProperties": { "$ref": "#/definitions/field" }
+    },
+    "field": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "description": "pages is a list of pages, written as folder/name, that must exist.",
+          "enum": ["string", "boolean", "number", "date", "list", "pages"]
+        },
+        "required": { "type": "boolean", "default": false },
+        "values": { "type": "array", "description": "The only allowed values." },
+        "default": { "description": "What new writes when nobody gives a value." }
+      }
+    },
+    "pageType": {
+      "type": "object",
+      "required": ["folder"],
+      "additionalProperties": false,
+      "properties": {
+        "folder": { "$ref": "#/definitions/path", "description": "Folder below the root." },
+        "datePrefix": { "type": "boolean", "default": false, "description": "Whether file names start with YYYY-MM-DD-." },
+        "fields": { "$ref": "#/definitions/fields", "description": "Fields of this type. They add to the shared fields and replace those with the same name." },
+        "requiredSections": {
+          "description": "Headings of the second level that lint demands. A page with immutable: true is exempt.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$" }
+        },
+        "template": { "type": "string", "minLength": 1, "description": "Body of a new page. {{title}} becomes the title. Without a template, new writes the title and the required sections." }
+      }
+    }
+  }
+}

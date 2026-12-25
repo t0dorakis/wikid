@@ -8,7 +8,7 @@ pub struct Event { pub kind: str, pub summary: str, pub files: Vec<str>, pub iss
 
 priv fn lane(c: wikid.contract.Contract) -> view wikid.contract.Chronology fails { wikid.Failure } {
     if c.chronology is .Some(log) { return log }
-    fail wikid.Failure.usage("chronology is disabled in the configuration")
+    fail wikid.Failure.usage("the log is off in the configuration")
 }
 
 /// Writes one event and returns its path. Never replaces an earlier event.

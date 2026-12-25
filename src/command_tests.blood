@@ -32,8 +32,9 @@ priv fn step(mut m: Model, action: u64) -> bool needs { std.sys.Fs, std.sys.Cloc
     match action {
         0 => {
             let (_, code) = ask(["init"])
-            let want: u8 = if m.is_started || m.pages.len() > 0 || m.events > 0 { 73 } else { 0 }
-            if want == 0 { m.is_started = true }
+            // It adds what is missing, and the pages of a wiki that never started aren't the whole of it.
+            let want: u8 = if m.is_started { 73 } else { 0 }
+            m.is_started = true
             code == want
         },
         1 | 2 => {
@@ -78,7 +79,7 @@ priv fn step(mut m: Model, action: u64) -> bool needs { std.sys.Fs, std.sys.Cloc
 test "every sequence of four commands does what a simple model does" {
     for picks in proof.every([ACTIONS, ACTIONS, ACTIONS, ACTIONS]) {
         provide { std.sys.MemFs, std.sys.Fs.InRepo, std.sys.Clock.Test, std.sys.Process.Test, std.tasks.PoolTasks } {
-            repo.put("wikid.config.json", scaffold.STARTER_CONFIG)?
+            repo.put("wikid.config.json", repo.fresh_config())?
             let m = Model { is_started: false, pages: Set.new(), events: 0 }
             for action in picks { proof.check(step(mut m, action), picks) }
         }
@@ -126,13 +127,13 @@ test "help and version need no configuration" {
 
 test "every command passes its arguments on" {
     provide { std.sys.MemFs, std.sys.Fs.InRepo, std.sys.Clock.Fixed, std.sys.Process.Test, std.tasks.PoolTasks } {
-        repo.put("wikid.config.json", scaffold.STARTER_CONFIG)?
+        repo.put("wikid.config.json", repo.fresh_config())?
         let steps: [(str, u8, str); 13] = [
             ("init --title Map --dry-run", 0, "\"dryRun\":true"),
             ("init --title Map", 0, "\"written\":true"),
             ("read wiki/index.md --offset 2 --limit 3", 0, "\"offset\":2,\"endOffset\":5,\"nextOffset\":5,\"content\":\"Map\""),
-            ("new --type research --title T --slug s --status open --date 2026-01-02 --source guides/a --source guides/b --relation extends:guides/c --dry-run", 0,
-                "title: \\\"T\\\"\\ntype: research\\ncreated: 2026-01-02\\nupdated: 2026-01-02\\nstatus: open\\nimmutable: false\\nrelations:\\n  supersedes: []\\n  contradicts: []\\n  supports: []\\n  extends:\\n    - \\\"guides/c\\\"\\n  related: []\\nsources:\\n  - \\\"guides/a\\\"\\n  - \\\"guides/b\\\"\\n---"),
+            ("new --type research --title T --slug s --status open --date 2026-01-02 --source guides/a --source guides/b --relation extends:guides/c --set immutable=true --dry-run", 0,
+                "title: \\\"T\\\"\\ntype: research\\ncreated: 2026-01-02\\nupdated: 2026-01-02\\nstatus: open\\nimmutable: true\\nsources:\\n  - \\\"guides/a\\\"\\n  - \\\"guides/b\\\"\\nrelations:\\n  supersedes: []\\n  contradicts: []\\n  supports: []\\n  extends:\\n    - \\\"guides/c\\\"\\n  related: []\\n---"),
             ("new --type concept --title Needle --status open --source guides/a --relation related:guides/a", 0, "wiki/concepts/needle.md"),
             ("new --type guide --title Needle --slug a", 0, "wiki/guides/a.md"),
             ("find needle --limit 1 --offset 1 --type concept --status open", 0, "\"totalMatches\":1,\"offset\":1,\"limit\":1"),
@@ -156,7 +157,7 @@ test "every command passes its arguments on" {
 
 test "a page with Windows line endings counts like any other" {
     provide { std.sys.MemFs, std.sys.Fs.InRepo, std.sys.Clock.Fixed, std.sys.Process.Test, std.tasks.PoolTasks } {
-        repo.put("wikid.config.json", scaffold.STARTER_CONFIG)?
+        repo.put("wikid.config.json", repo.fresh_config())?
         let _ = ask(["init"])
         repo.put("wiki/guides/a.md", repo.page("guide", "Needle"))?
         let (plain, _) = ask(["find", "needle"])

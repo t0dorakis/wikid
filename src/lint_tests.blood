@@ -13,7 +13,7 @@ priv fn start() -> wikid.contract.Contract needs { std.sys.Fs } fails { std.sys.
     let c = wikid.repo.load()?
     wikid.repo.put("PRODUCT.md", "# Product\n")?
     wikid.repo.put("wiki/SCHEMA.md", "# Schema\n")?
-    wikid.repo.put("wiki/index.md", c.render_index("Map"))?
+    wikid.repo.put("wiki/index.md", c.render_index("index.md", "Map"))?
     c
 }
 
@@ -24,14 +24,14 @@ const DEFECTS: [(str, str, str); 13] = [
     ("updated: 1970-01-01\n", "", "frontmatter missing required field: updated"),
     ("status: active\n", "", "frontmatter missing required field: status"),
     ("type: decision", "type: guide", "type mismatch: folder=decisions expects type=decision, got type=guide"),
-    ("type: decision", "type: nope", "invalid type: \"nope\" (allowed: concept, decision, guide, research)"),
-    ("immutable: false", "immutable: \"false\"", "immutable must be boolean (got: \"false\")"),
+    ("type: decision", "type: nope", "type mismatch: folder=decisions expects type=decision, got type=nope"),
+    ("immutable: false", "immutable: \"false\"", "immutable must be true or false (got: \"false\")"),
     ("  related: []", "  related: x", "relations.related must be a list"),
     ("  supports: []", "  supports: [concepts/none]", "relations.supports: \"concepts/none\" does not resolve to any page"),
     ("sources: []", "sources: [concepts/none]", "sources: \"concepts/none\" does not resolve to any page"),
     ("## Context\n", "### Context\n", "missing required body section: ## Context"),
     ("## Decision\n", "Decision\n", "missing required body section: ## Decision"),
-    ("Text", "See [[none]] and `[[code]]`", "broken soft wikilink: [[none]]"),
+    ("Text", "See [[none]] and `[[code]]`", "broken wikilink: [[none]]"),
 ]
 
 const DECISION: str = "---\ntitle: T\ntype: decision\ncreated: 1970-01-01\nupdated: 1970-01-01\nstatus: active\nimmutable: false\nrelations:\n  related: []\n  supports: []\nsources: []\n---\n# T\n\n## Context\n\nText\n\n## Decision\n\n## Consequences\n"
@@ -49,11 +49,6 @@ test "every set of defects in a page is reported exactly" {
             if picks[i] == 0 { continue }
             let d = DEFECTS[if i < 4 { i } else if i == 4 { 3 + picks[4] } else { i + 1 }]
             text = text.replace(d.0, d.1)
-            // Only the type `decision` asks for sections.
-            if (i == 9 || i == 10) && picks[4] > 0 { continue }
-            if i == 4 && picks[4] == 2 {
-                let _ = want.insert("E decisions/2026-01-01-t.md: type mismatch: folder=decisions expects type=decision, got type=nope")
-            }
             let _ = want.insert("${if i == 11 { "W" } else { "E" }} decisions/2026-01-01-t.md: ${d.2}")
         }
         provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
@@ -83,11 +78,11 @@ test "every set of defects around the pages is reported exactly" {
             // The order of the report: pages, then the log, the index and the documents.
             if picks[0] == 1 {
                 wikid.repo.put("wiki/_stray.md", "x")?
-                want.push("E _stray.md: governed Markdown must live in its type folder; the wiki root is structural\n")
+                want.push("E _stray.md: a page must stand in the folder of its type, not right below the wiki root\n")
             }
             if picks[1] == 1 {
                 wikid.repo.put("wiki/reports/s.md", wikid.repo.page("concept", "R"))?
-                want.push("E reports/s.md: governed Markdown folder reports is not mapped to a page type\n")
+                want.push("E reports/s.md: folder reports belongs to no page type\n")
             }
             if picks[2] == 1 {
                 wikid.repo.put("wiki/research/r.md", wikid.repo.page("research", "R"))?
@@ -102,16 +97,16 @@ test "every set of defects around the pages is reported exactly" {
                 want.push("E log/today.jsonl: log/ files must use YYYY-MM-DD-HHMMSS-slug.jsonl filenames\nE log/today.jsonl: log event stream is empty\n")
             }
             if picks[5] == 1 {
-                wikid.repo.put("wiki/index.md", "${c.render_index("Map")}\n")?
-                want.push("E index.md: must be the exact sorted map of configured wiki directories and structural files\n")
+                wikid.repo.put("wiki/index.md", "${c.render_index("index.md", "Map")}\n")?
+                want.push("E index.md: must hold exactly this text, below any heading: ${std.json.encode(c.render_index("index.md", "Map"))}\n")
             }
             if picks[6] == 1 {
                 std.sys.Fs.remove("/repo/wiki/SCHEMA.md")?
-                want.push("E SCHEMA.md: configured contract must exist as a regular file\n")
+                want.push("E SCHEMA.md: configured document doesn't exist\n")
             }
             if picks[7] == 1 {
                 std.sys.Fs.remove("/repo/PRODUCT.md")?
-                want.push("E PRODUCT.md: configured contract must exist as a regular file\n")
+                want.push("E PRODUCT.md: configured document doesn't exist\n")
             }
             let got = report(c)
             wikid.proof.expect(got == want, "$picks: $got")
@@ -143,25 +138,155 @@ test "a file or folder that can't be read is an error" {
     }
 }
 
-test "mutability and sources follow the type" {
-    for picks in wikid.proof.every([2, 2, 2, 2, 2]) {
+/// The findings of a wiki with one type `note`, whose header may hold `field`.
+priv fn verdict(field: str, value: str) -> str
+    needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, wikid.Failure } {
+    let types = "{ \"note\": { \"folder\": \"notes\", \"fields\": { \"f\": $field } } }"
+    wikid.repo.put("wikid.config.json", "{ \"version\": 1, \"wiki\": { \"root\": \"wiki\" }, \"pageTypes\": $types }")?
+    wikid.repo.put("wiki/notes/a.md", if value == "-" { "# A\n" } else { "---\nother: 1\n$value\n---\n# A\n" })?
+    report(wikid.contract.load(.Some(wikid.repo.CONFIG))?).replace("E notes/a.md: ", "").replace("\n", "")
+}
+
+test "a value counts exactly when it has the kind of its field" {
+    // Every value, and one digit for each kind: whether it fits.
+    let kinds: [str; 6] = ["string", "boolean", "number", "date", "list", "pages"]
+    for (value, fits, shown) in [
+        ("word", "100000", "\"word\""), ("\"true\"", "100000", "\"true\""), ("\"\"", "000000", "\"\""), ("true", "010000", "\"true\""), ("False", "010000", "\"False\""),
+        ("12", "001000", "\"12\""), ("-1.5e3", "001000", "\"-1.5e3\""), ("\"12\"", "100000", "\"12\""), ("2026-02-28", "100100", "\"2026-02-28\""),
+        ("2026-02-29", "100000", "\"2026-02-29\""), ("[]", "000011", "a list"), ("[notes/a]", "000011", "a list"), ("{a: 1}", "000000", "a mapping"),
+    ] {
+        for i in 0..6 {
+            provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+                let got = verdict("{ \"type\": \"${kinds[i]}\" }", "f: $value")?
+                let want = ["a string", "true or false", "a number", "a date such as 2026-01-31", "a list", "a list"][i]
+                let end = if i < 4 { " (got: $shown)" } else { "" }
+                wikid.proof.expect(got == if fits.byte(i) == '1' { "" } else { "f must be $want$end" }, "$value as ${kinds[i]}: $got")
+            }
+        }
+    }
+}
+
+test "only a required field may not be missing, and a blank one is missing" {
+    for kind in ["string", "boolean", "number", "date", "list", "pages"] {
+        for value in ["-", "", "f:", "f: ~", "f: null", "f: Null", "f: NULL"] {
+            for required in [true, false] {
+                provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+                    let got = verdict("{ \"type\": \"$kind\", \"required\": $required }", value)?
+                    let want = if !required { "" } else if value == "-" { "missing frontmatter" } else { "frontmatter missing required field: f" }
+                    wikid.proof.expect(got == want, "$kind $value: $got")
+                }
+            }
+        }
+    }
+}
+
+test "a field with a list of values holds no other" {
+    for (field, value, want) in [
+        ("\"string\", \"values\": [\"a\", \"b\"]", "b", ""), ("\"string\", \"values\": [\"a\", \"b\"]", "c", "f must be one of a, b (got: \"c\")"),
+        ("\"boolean\", \"values\": [false]", "false", ""), ("\"boolean\", \"values\": [false]", "TRUE", "f must be one of false (got: \"true\")"),
+        ("\"number\", \"values\": [1, 2]", "2", ""), ("\"number\", \"values\": [1, 2]", "3", "f must be one of 1, 2 (got: \"3\")"),
+        ("\"list\", \"values\": [\"a\"]", "[a, a]", ""), ("\"list\", \"values\": [\"a\"]", "[a, c]", "f must be one of a (got: \"c\")"),
+        ("\"pages\"", "[notes/a, notes/b]", "f: \"notes/b\" does not resolve to any page"), ("\"list\"", "[notes/b]", ""),
+    ] {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+            let got = verdict("{ \"type\": $field }", "f: $value")?
+            wikid.proof.expect(got == want, "$field $value: $got")
+        }
+    }
+}
+
+test "every check reports at the level that the configuration gives it" {
+    let keys: [str; 7] = ["rootPages", "unmappedFolders", "duplicateNames", "brokenReferences", "brokenWikilinks", "ambiguousWikilinks", "supersededPages"]
+    let page = wikid.repo.page("concept", "A")
+    for picks in wikid.proof.every([7, 3]) {
         provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
             let _ = start()?
-            let text = wikid.repo.config()
-            if picks[0] == 1 { text = text.replace("\"folder\": \"research\",", "\"folder\": \"research\", \"mustRemainMutable\": true,") }
-            if picks[1] == 1 { text = text.replace("\"required\": true", "\"required\": false") }
-            wikid.repo.put("wikid.config.json", text)?
-            let page = wikid.repo.page("research", "R")
-            if picks[2] == 1 { page = page.replace("immutable: false", "immutable: TRUE") }
-            if picks[3] == 1 { page = page.replace("sources: []\n", if picks[4] == 1 { "sources: x\n" } else { "" }) }
-            wikid.repo.put("wiki/research/2026-01-01-r.md", page)?
-            let want = ""
-            if picks[0] == 1 && picks[2] == 1 { want.push("E research/2026-01-01-r.md: research pages must remain mutable\n") }
-            if picks[1] == 0 && picks[3] == 1 {
-                want.push("E research/2026-01-01-r.md: research page must have a sources: list in frontmatter (may be empty)\n")
+            let level = ["off", "warn", "error"][picks[1]]
+            wikid.repo.put("wikid.config.json", wikid.repo.config().replace("\"version\": 1", "\"version\": 1, \"lint\": { \"${keys[picks[0]]}\": \"$level\" }"))?
+            wikid.repo.put("wiki/guides/z.md", wikid.repo.page("guide", "Z"))?
+            // One page for each check, which breaks only its rule. A clash of names needs a second one.
+            let found = match picks[0] {
+                0 => {
+                    wikid.repo.put("wiki/a.md", "x")?
+                    "a.md: a page must"
+                },
+                1 => {
+                    wikid.repo.put("wiki/other/a.md", page)?
+                    "other/a.md: folder other"
+                },
+                2 => {
+                    wikid.repo.put("wiki/concepts/z.md", page)?
+                    "(global): slug tail"
+                },
+                3 => {
+                    wikid.repo.put("wiki/concepts/a.md", page.replace("sources: []", "sources: [none]"))?
+                    "concepts/a.md: sources:"
+                },
+                4 => {
+                    wikid.repo.put("wiki/concepts/a.md", "$page\n[[none]]\n")?
+                    "concepts/a.md: broken wikilink"
+                },
+                5 => {
+                    wikid.repo.put("wiki/concepts/z.md", page)?
+                    wikid.repo.put("wiki/concepts/a.md", "$page\n[[z]]\n")?
+                    "concepts/a.md: ambiguous wikilink"
+                },
+                _ => {
+                    wikid.repo.put("wiki/concepts/a.md", page.replace("relations:\n", "relations:\n  supersedes: [guides/z]\n"))?
+                    "guides/z.md: concepts/a.md supersedes this page, so its status must be superseded"
+                },
             }
             let got = report(wikid.contract.load(.Some(wikid.repo.CONFIG))?)
-            wikid.proof.expect(got == want, "$picks: $got")
+            let mark = ["", "W ", "E "][picks[1]]
+            wikid.proof.expect(got.contains(found) == (picks[1] > 0) && got.contains("$mark$found") == (picks[1] > 0), "$picks: $got")
+            assert got.split("\n").len() == 1 + if picks[1] > 0 { 1 } else { 0 } + if picks[0] == 5 { 1 } else { 0 }
+        }
+    }
+}
+
+test "a page that another one supersedes says so" {
+    for (relation, status, want) in [
+        ("supersedes", "active", "E guides/b.md: concepts/a.md supersedes this page, so its status must be superseded\n"),
+        ("supersedes", "superseded", ""), ("related", "active", ""),
+        // One finding or one good page doesn't end the check of the others.
+        ("supersedes: [concepts/c, guides/b]\n  related", "active", "E guides/b.md: concepts/a.md supersedes this page, so its status must be superseded\n"),
+        ("supersedes: [none, guides/b]\n  related", "active", "E concepts/a.md: relations.supersedes: \"none\" does not resolve to any page\nE guides/b.md: concepts/a.md supersedes this page, so its status must be superseded\n"),
+    ] {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+            let c = start()?
+            wikid.repo.put("wiki/concepts/a.md", wikid.repo.page("concept", "A").replace("relations:\n", "relations:\n  $relation: [guides/b]\n"))?
+            wikid.repo.put("wiki/guides/b.md", wikid.repo.page("guide", "B").replace("status: active", "status: $status"))?
+            wikid.repo.put("wiki/concepts/c.md", wikid.repo.page("concept", "C").replace("status: active", "status: superseded"))?
+            assert report(c) == want
+        }
+    }
+}
+
+test "without the check for foreign folders their pages only take part in links" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let _ = start()?
+        wikid.repo.put("wikid.config.json", wikid.repo.config().replace("\"version\": 1", "\"version\": 1, \"lint\": { \"unmappedFolders\": \"off\" }"))?
+        wikid.repo.put("wiki/other/a.md", "no header")?
+        wikid.repo.put("wiki/other/b.md", "---\ntitle: 7\n---\n[[none]]\n")?
+        wikid.repo.put("wiki/concepts/c.md", "${wikid.repo.page("concept", "C")}\n[[other/a]]\n")?
+        wikid.repo.put("wiki/guides/d.md", "no header")?
+        assert report(wikid.contract.load(.Some(wikid.repo.CONFIG))?) == "E guides/d.md: missing frontmatter\nW other/b.md: broken wikilink: [[none]]\n"
+    }
+}
+
+test "the ages of unconnected pages follow the configuration" {
+    for (ages, marks) in [("\"off\"", "    "), ("{ \"warnAfterDays\": 1 }", " WWW"), ("{ \"errorAfterDays\": 2 }", "  EE"), ("{ \"warnAfterDays\": 0, \"errorAfterDays\": 3 }", "WWWE")] {
+        for day in 0..4 {
+            provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.PoolTasks } {
+                let _ = start()?
+                wikid.repo.put("wikid.config.json", wikid.repo.config().replace("\"version\": 1", "\"version\": 1, \"lint\": { \"unconnectedPages\": $ages }"))?
+                let today = std.time.format_date(std.time.utc(std.sys.Clock.wall()).date)
+                wikid.repo.put("wiki/concepts/a.md", wikid.repo.page("concept", "A").replace("2026-01-01", today).replace("2026-01-02", today))?
+                std.sys.Clock.Test.advance(std.time.seconds(86_400 * day.to_i64()))
+                let got = report(wikid.contract.load(.Some(wikid.repo.CONFIG))?)
+                let want = if marks.byte(day) == ' ' { "" } else { marks[day..day + 1].clone() }
+                wikid.proof.expect(got.split(" ")[0] == want, "$ages after $day: $got")
+            }
         }
     }
 }
@@ -210,7 +335,7 @@ test "wikilinks are lowercase paths between double brackets" {
 
 test "a paragraph without a link doesn't hide the next one" {
     wikid.proof.lists(4, 5) { picks =>
-        let p = Page { path: "", slug: "", tail: "", findings: [], references: [], wikilinks: [], links: [], day: .None }
+        let p = Page { path: "", slug: "", tail: "", findings: [], references: [], wikilinks: [], links: [], status: "", day: .None }
         read_links(wikid.proof.spell(["plain\n\n", "[[a]]\n\n", "# T\n\n", "```\n[[b]]\n```\n\n"], picks), mut p)
         let want: u64 = 0
         for i in picks { if i == 1 { want += 1 } }
@@ -225,7 +350,7 @@ test "links are read from prose only" {
         ("`[x](y.md)`", "", ""), ("[a [b](c.md)", "", "c.md"), ("no brackets", "", ""), ("Plain.\n\n[[a]]", "a", ""),
     ]
     for (text, wikilinks, links) in texts {
-        let p = Page { path: "", slug: "", tail: "", findings: [], references: [], wikilinks: [], links: [], day: .None }
+        let p = Page { path: "", slug: "", tail: "", findings: [], references: [], wikilinks: [], links: [], status: "", day: .None }
         read_links(text, mut p)
         let holds = std.text.join(p.wikilinks, " ") == wikilinks && std.text.join(p.links, " ") == links
         wikid.proof.expect(holds, "$text: ${p.wikilinks} ${p.links}")
@@ -248,8 +373,8 @@ test "every way to write a link leads to the same page" {
 
 test "wikilinks find a page by its slug or its last part" {
     for (link, other, message) in [
-        ("concepts/b", "", ""), ("b", "", ""), ("none", "", "W concepts/a.md: broken soft wikilink: [[none]]\n"),
-        ("b", "guides/b", "E concepts/a.md: ambiguous soft wikilink [[b]] resolves to: concepts/b, guides/b\n"), ("guides/b", "guides/b", ""),
+        ("concepts/b", "", ""), ("b", "", ""), ("none", "", "W concepts/a.md: broken wikilink: [[none]]\n"),
+        ("b", "guides/b", "E concepts/a.md: ambiguous wikilink [[b]] resolves to: concepts/b, guides/b\n"), ("guides/b", "guides/b", ""),
     ] {
         provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
             let c = start()?
@@ -268,6 +393,8 @@ test "a page counts as connected through any kind of link, in both directions" {
     for picks in wikid.proof.every([7, 40, 3]) {
         provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.PoolTasks } {
             let c = start()?
+            c.checks.warn_after = .Some(7)
+            c.checks.error_after = .Some(30)
             let old = wikid.repo.page("concept", "A").replace("2026-01-01", "1969-12-31").replace("2026-01-02", "1970-01-01")
             // The date of the last update, of the creation, or none at all.
             if picks[2] == 1 { old = old.replace("created: 1969-12-31", "created: 1970-01-01").replace("updated: 1970-01-01", "updated: soon") }
@@ -291,11 +418,14 @@ test "a page counts as connected through any kind of link, in both directions" {
             assert age == start + picks[1].to_i64()
             let is_linked = picks[0] > 0 && picks[0] < 6
             let want = ""
-            if picks[0] == 6 { want.push("W concepts/a.md: broken soft wikilink: [[none]]\n") }
+            let odd: str = if picks[2] == 1 { "soon" } else { "never" }
+            if picks[2] == 2 { want.push("E concepts/a.md: created must be a date such as 2026-01-31 (got: \"$odd\")\n") }
+            if picks[2] > 0 { want.push("E concepts/a.md: updated must be a date such as 2026-01-31 (got: \"$odd\")\n") }
+            if picks[0] == 6 { want.push("W concepts/a.md: broken wikilink: [[none]]\n") }
             for (page, is_dated) in [("concepts/a", picks[2] < 2), ("guides/b", true), ("guides/z", true)] {
                 if is_linked && page != "guides/z" || !is_dated || age < 7 { continue }
                 let level = if age >= 30 { "E" } else { "W" }
-                want.push("$level $page.md: disconnected page has no typed relation/source edge or wiki link after $age day(s); connect it or archive/remove it\n")
+                want.push("$level $page.md: no page links here and this page links to none, $age day(s) after its last update; add a relation or a link\n")
             }
             let got = report(c)
             wikid.proof.expect(got == want, "$picks at $age: $got")

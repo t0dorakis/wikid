@@ -3,8 +3,9 @@
 WikiD is a command line tool in Blood. Read `README.md` for what it does.
 
 - Run `blood guide` for the language and `blood guide std` for the standard library.
+- Run `blood run . -- find "<topic>"` before a design choice or an experiment. `wiki/` holds our decisions, experiments and runbooks, and `skills/wikid/SKILL.md` explains how to record new ones.
 - Run `git config core.hooksPath .githooks` once in a new clone. The hooks run the checks at every commit and the tests at every push. Fix what they report and never skip them.
-- Run `tools/check.sh` and `blood test` after every change. Keep both clean. Blood has no formatter yet, so follow the style of the code around.
+- Run `tools/check.sh` and `blood test` after every change. The first one also lints `wiki/`. Keep both clean. Blood has no formatter yet, so follow the style of the code around.
 - `src/main.blood` holds the command line. Every command returns one JSON value, and `src/output.blood` prints it.
 - Every failure is a `Failure` with a stable code and exit status.
 - Tests are proofs. Each one states a rule and checks it for every case of a finite space, such as all texts of up to six characters from a small alphabet. `src/proof_tests.blood` lists the cases. `src/repo_tests.blood` builds a repository in memory.
@@ -12,6 +13,7 @@ WikiD is a command line tool in Blood. Read `README.md` for what it does.
 - A proof covers its space and nothing beyond it. Choose the alphabet so that every branch of the code has a case.
 - Run `node tools/mutate.mjs <module>` for each module you change. It plants mistakes one at a time and prints those that no test notices. Extend a proof for each one, or simplify the code when the mistake makes no difference. Leave a mistake only when it never changes the output.
 - Search reads all files on every run. Measure with `bench/compare.mjs` before and after a change to `corpus`, `words` or `search`.
+- Every opinion belongs in the configuration, and `wikid init` writes our defaults. Change `schema.json`, `skills/wikid` and `README.md` together with an option in `src/contract.blood`.
 - `src/unicode_tables.blood` is generated. Change `tools/gen-unicode.mjs` instead.
 - Write commit subjects and pull request titles as Conventional Commits, because they decide the next version and fill `CHANGELOG.md`. Never change a version number by hand.
 - Run `tools/check-workflows.sh` after a change in `.github`. Pin every action to a commit, then run `gh actions-lock --no-narrow` and commit `actions.lock`. Give each job a time limit and only the rights it needs.

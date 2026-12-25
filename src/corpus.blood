@@ -8,7 +8,7 @@ pub struct Source { pub path: str, pub text: str, pub from: u64 }
 pub struct Page {
     pub slug: str
     pub created: Option<str>
-    /// One list for each of `RELATION_KINDS`.
+    /// One list for each configured relation.
     pub relations: Vec<Vec<str>>
     pub sources: Vec<str>
 }
@@ -89,7 +89,7 @@ pub fn load(c: wikid.contract.Contract, search: Option<Search>) -> Corpus needs 
         chunks.push((at, std.num.min(at + CHUNK, jobs.len())))
         at += CHUNK
     }
-    let parts = std.tasks.par_map_dynamic(chunks, 1) { r => read_all(jobs.view_of()[r.0..r.1], search) }
+    let parts = std.tasks.par_map_dynamic(chunks, 1) { r => read_all(jobs.view_of()[r.0..r.1], c.relations, search) }
     let loaded: Vec<Loaded> = []
     for part in move parts { for one in move part { loaded.push(one) } }
     associate(mut loaded, search)
@@ -103,11 +103,11 @@ pub fn load(c: wikid.contract.Contract, search: Option<Search>) -> Corpus needs 
     Corpus { items, scans }
 }
 
-priv fn read_all(jobs: [Job], search: Option<Search>) -> Vec<Loaded> needs { std.sys.Fs } {
+priv fn read_all(jobs: [Job], relations: Vec<str>, search: Option<Search>) -> Vec<Loaded> needs { std.sys.Fs } {
     let out: Vec<Loaded> = []
     let seen = wikid.words.WordSet.new()
     for job in jobs {
-        let .Some(item) = read_item(job) else { continue }
+        let .Some(item) = read_item(job, relations) else { continue }
         let scan: Option<wikid.search.Scan> = if job.role is .Binary { .None } else { scan_item(item, search, mut seen) }
         out.push(Loaded { item, scan })
     }
@@ -140,7 +140,7 @@ priv fn plan(c: wikid.contract.Contract) -> Vec<Job> needs { std.sys.Fs, std.tas
     for path in move c.document_paths() {
         let absolute = std.path.join(c.root, path)
         if wikid.contract.contained(c.root, absolute).is_none() { continue }
-        out.push(Job { path, absolute, role: .Document, kind: "contract", slug: "", collection: .None })
+        out.push(Job { path, absolute, role: .Document, kind: "document", slug: "", collection: .None })
     }
     let listings: Vec<Listing> = []
     for i in 0..c.page_types.len() {
@@ -148,15 +148,17 @@ priv fn plan(c: wikid.contract.Contract) -> Vec<Job> needs { std.sys.Fs, std.tas
         if !folder.starts_with(".") && !folder.contains("/.") { listings.push(.Pages { index: i }) }
     }
     // Every thread is a listing of its own, so that they spread over the cores.
-    let threads = artifact_walk(c, c.threads.absolute)
-    let top = std.sys.Fs.list(c.threads.absolute) catch { std.sys.IoError { .. } => [] }
-    for e in top {
-        if e.name.starts_with(".") { continue }
-        let path = "${c.threads.absolute}/${e.name}"
-        if e.kind is .Dir { listings.push(.Tree { dir: path, role: .Thread }) } else { threads.add(e, path) }
+    if c.threads is .Some(place) {
+        let threads = artifact_walk(c, place.absolute)
+        let top = std.sys.Fs.list(place.absolute) catch { std.sys.IoError { .. } => [] }
+        for e in top {
+            if e.name.starts_with(".") { continue }
+            let path = "${place.absolute}/${e.name}"
+            if e.kind is .Dir { listings.push(.Tree { dir: path, role: .Thread }) } else { threads.add(e, path) }
+        }
+        push_artifacts(c, threads, .Thread, mut out)
     }
-    push_artifacts(c, threads, .Thread, mut out)
-    listings.push(.Tree { dir: c.visualizations.absolute.clone(), role: .Visualization })
+    if c.visualizations is .Some(place) { listings.push(.Tree { dir: place.absolute.clone(), role: .Visualization }) }
     let parts = std.tasks.par_map_dynamic(listings, 1) { l => list(c, l) }
     for part in move parts { for job in move part { out.push(job) } }
     out.sort_by { a, b => a.path.cmp(b.path) }
@@ -187,8 +189,8 @@ priv fn list(c: wikid.contract.Contract, l: Listing) -> Vec<Job> needs { std.sys
             }
         },
         .Tree { dir, role } => {
-            let base = if role is .Thread { c.threads.absolute.clone() } else { dir.clone() }
-            let walk = artifact_walk(c, base)
+            let base = threads_root(c)
+            let walk = artifact_walk(c, if role is .Thread { base } else { dir.clone() })
             walk.enter(dir)
             push_artifacts(c, walk, role, mut out)
         },
@@ -196,9 +198,14 @@ priv fn list(c: wikid.contract.Contract, l: Listing) -> Vec<Job> needs { std.sys
     out
 }
 
+/// The folder of the threads, or nothing when the configuration names none.
+priv fn threads_root(c: wikid.contract.Contract) -> str {
+    if c.threads is .Some(place) { place.absolute.clone() } else { "" }
+}
+
 /// Adds the files of `walk` that count as artifacts.
 priv fn push_artifacts(c: wikid.contract.Contract, walk: wikid.files.Walk, role: Role, mut out: Vec<Job>) {
-    let threads = c.relative(c.threads.absolute)
+    let threads = if role is .Thread { c.relative(threads_root(c)) } else { "" }
     for f in walk.files {
         let name = std.path.file_name_view(f) ?? ""
         if name == "_README.md" || name.ends_with(".conversation.md") { continue }
@@ -256,7 +263,7 @@ priv fn blank(job: Job) -> Item {
     }
 }
 
-priv fn read_item(job: Job) -> Option<Item> needs { std.sys.Fs } {
+priv fn read_item(job: Job, relations: Vec<str>) -> Option<Item> needs { std.sys.Fs } {
     let it = blank(job)
     match job.role {
         .Binary => {
@@ -289,16 +296,17 @@ priv fn read_item(job: Job) -> Option<Item> needs { std.sys.Fs } {
         wikid.frontmatter.parse("")
     }
     if is_page {
-        if metadata.text("type") != .Some(job.kind.clone()) { return .None }
+        // The folder decides the type. A page that claims another one belongs nowhere.
+        if metadata.text("type") is .Some(stated) { if stated != job.kind { return .None } }
         it.title = metadata.text("title") ?? wikid.frontmatter.title(body, job.slug)
         it.status = metadata.text("status")
         it.updated = metadata.text("updated")
         it.summary = wikid.frontmatter.summary(body)
         it.headings = wikid.frontmatter.headings(body)
-        let relations: Vec<Vec<str>> = []
-        for kind in wikid.contract.RELATION_KINDS { relations.push(metadata.relation(kind)) }
+        let related: Vec<Vec<str>> = []
+        for kind in relations { related.push(metadata.relation(kind)) }
         it.page = .Some(Page {
-            slug: job.slug.clone(), created: metadata.text("created"), relations, sources: metadata.list("sources"),
+            slug: job.slug.clone(), created: metadata.text("created"), relations: related, sources: metadata.list("sources"),
         })
     } else if job.role is .Document {
         let stem: str = it.title[..it.title.len() - ext.len()].clone()
@@ -401,8 +409,7 @@ pub fn git_dates(c: wikid.contract.Contract) -> Map<str, str> needs { std.sys.Pr
     for a in ["-C", c.root.clone(), "-c", "core.quotepath=off", "log", "--format=WIKID-DATE:%cs", "--name-only", "--"] {
         std.sys.arg(mut cmd, a)
     }
-    std.sys.arg(mut cmd, c.relative(c.threads.absolute))
-    std.sys.arg(mut cmd, c.relative(c.visualizations.absolute))
+    for place in c.artifacts() { std.sys.arg(mut cmd, c.relative(place.absolute)) }
     let output = std.sys.Process.run(cmd) catch {
         std.sys.IoError { .. } | std.sys.Nonzero { .. } => return out,
     }

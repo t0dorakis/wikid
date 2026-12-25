@@ -67,33 +67,31 @@ test "the index links every folder from where it stands" {
             let want = "# Title\n\n## Directories\n\n"
             for folder in c.folders() { want.push("- [$folder/]($up$folder/)\n") }
             want.push("\n## Root files\n\n- [SCHEMA.md](${up}SCHEMA.md)\n")
-            assert c.render_index("Title") == want
+            assert c.render_index(index, "Title") == want
         }
     }
 }
 
 /// One change to the configuration that breaks it, and what the message has to say.
-const MISTAKES: [(str, str, str); 27] = [
+const MISTAKES: [(str, str, str); 44] = [
     ("\"version\": 1", "\"version\": 2", "version: must be 1"),
-    ("\"name\": \"my-project\"", "\"name\": \"\"", "repository.name: must be a non-empty string"),
     ("\"root\": \"wiki\"", "\"root\": \"wiki\", \"extra\": 1", "wiki: unknown field \"extra\""),
     ("\"schema\": \"SCHEMA.md\"", "\"schema\": \"../SCHEMA.md\"", "wiki.schema: must be a safe relative POSIX path"),
     ("\"index\": \"index.md\"", "\"index\": 7", "wiki.index: must be a non-empty string"),
-    ("[\"PRODUCT.md\"]", "[\"/PRODUCT.md\"]", "repositoryContracts.0: must be a safe relative POSIX path"),
+    ("[\"PRODUCT.md\"]", "[\"/PRODUCT.md\"]", "documents.0: must be a safe relative POSIX path"),
     ("\"concept\": {", "\"Concept\": {", "pageTypes.Concept: must be lowercase kebab-case"),
     ("\"folder\": \"concepts\"", "\"folder\": \"a//b\"", "pageTypes.concept.folder: must be a safe relative POSIX path"),
-    ("\"folder\": \"concepts\",\n      \"datePrefix\": false", "\"folder\": \"concepts\",\n      \"datePrefix\": 0", "pageTypes.concept.datePrefix: must be true or false"),
-    ("\"scaffold\": true, \"required\": true", "\"scaffold\": false, \"required\": true", "pageTypes.research.sourceList: required source lists must also be scaffolded"),
-    ("\"Context\", ", "\"Context\", \"Context\", ", "pageTypes.decision.body.requiredSections: required sections must be unique"),
-    ("\"Consequences\"]", "\"Costs\"]", "pageTypes.decision.body.template: template is missing required section ## Costs"),
-    ("\"Consequences\"]", "\"Consequences\", \" \"]", "pageTypes.decision.body.requiredSections: required sections must be non-empty single-line H2 names"),
-    ("# {{title}}", "# {{title}} {{date}}", "pageTypes.decision.body.template: only the {{title}} template variable is supported"),
-    ("\"enabled\": true", "\"enabled\": \"yes\"", "chronology.enabled: must be true or false"),
-    ("\"path\": \"log\"", "\"path\": \"\"", "chronology.path: must be a non-empty string"),
-    ("\"@type\": \"Action\"", "\"@type\": null", "chronology.vocabulary.@type: must be a non-empty string"),
-    ("\"@context\": \"https://schema.org\", ", "", "chronology.vocabulary.@context: is required"),
+    ("\"datePrefix\": false", "\"datePrefix\": 0", "pageTypes.concept.datePrefix: must be true or false"),
+    ("\"Context\", ", "\"Context\", \"Context\", ", "pageTypes.decision.requiredSections: required sections must be unique"),
+    ("\"Consequences\"]", "\"Costs\"]", "pageTypes.decision.template: template is missing required section ## Costs"),
+    ("\"Consequences\"]", "\"Consequences\", \" \"]", "pageTypes.decision.requiredSections: required sections must be non-empty single-line H2 names"),
+    ("# {{title}}", "# {{title}} {{date}}", "pageTypes.decision.template: only the {{title}} template variable is supported"),
+    ("\"enabled\": true", "\"enabled\": \"yes\"", "log.enabled: must be true or false"),
+    ("\"folder\": \"log\"", "\"folder\": \"\"", "log.folder: must be a non-empty string"),
+    ("\"@type\": \"Action\"", "\"@type\": null", "log.vocabulary.@type: must be a non-empty string"),
+    ("\"@context\": \"https://schema.org\", ", "", "log.vocabulary.@context: is required"),
     ("\"threads\": \"threads\"", "\"threads\": \".\"", "artifacts.threads: must be a safe relative POSIX path"),
-    ("\"visualizations\": \"visualizations\"", "\"visualisations\": \"visualizations\"", "artifacts.visualizations: must be a non-empty string"),
+    ("\"visualizations\": \"visualizations\"", "\"visualisations\": \"visualizations\"", "artifacts: unknown field \"visualisations\""),
     ("\"id\": \"guides\"", "\"id\": \"decisions\"", "orient.sections.1.id: orientation section ids must be unique"),
     ("\"id\": \"guides\"", "\"id\": \"Guides\"", "orient.sections.1.id: must be lowercase kebab-case"),
     ("\"pageType\": \"guide\"", "\"pageType\": \"note\"", "orient.sections.1.pageType: unknown page type \"note\""),
@@ -101,6 +99,25 @@ const MISTAKES: [(str, str, str); 27] = [
     ("\"pageType\": \"decision\", \"limit\": 5", "\"pageType\": \"decision\", \"limit\": 101", "orient.sections.0.limit: must be a whole number from 1 to 100"),
     ("\"includeArtifacts\": true", "\"includeArtifacts\": []", "orient.includeArtifacts: must be true or false"),
     ("\"orient\": {", "\"orientation\": {}, \"orient\": {", "config: unknown field \"orientation\""),
+    ("\"title\": { \"type\": \"string\"", "\"title\": { \"type\": \"text\"", "fields.title.type: must be one of string, boolean, number, date, list, pages"),
+    ("\"status\": { \"type\": \"string\"", "\"status\": { \"max\": 1, \"type\": \"string\"", "fields.status: unknown field \"max\""),
+    ("\"default\": \"draft\"", "\"default\": \"draft\", \"values\": [\"open\"]", "fields.status.default: must be an allowed value of type string"),
+    ("\"default\": false", "\"default\": 0", "fields.immutable.default: must be an allowed value of type boolean"),
+    ("\"immutable\": { \"type\": \"boolean\", \"required\": true", "\"immutable\": { \"type\": \"boolean\", \"required\": 1", "fields.immutable.required: must be true or false"),
+    ("\"default\": []", "\"default\": [7]", "fields.sources.default: must be an allowed value of type pages"),
+    ("\"updated\": {", "\"up dated\": {", "fields.up dated: must start with a letter and hold only letters, digits, - and _"),
+    ("\"updated\": { \"type\": \"date\"", "\"updated\": { \"type\": \"date\", \"values\": [\"soon\"]", "fields.updated.values.0: must be a value of type date"),
+    ("\"created\": {", "\"relations\": {", "fields.relations: belongs in the list \"relations\" at the top of the configuration"),
+    ("\"supersedes\", \"contradicts\"", "\"supersedes\", \"supersedes\"", "relations.1: relations must be unique"),
+    ("\"extends\", ", "\"Extends\", ", "relations.3: must be lowercase kebab-case"),
+    ("\"pages\", \"required\": true", "\"pages\", \"required\": 1", "pageTypes.research.fields.sources.required: must be true or false"),
+    ("\"guide\": { ", "\"guide\": { \"body\": 1, ", "pageTypes.guide: unknown field \"body\""),
+    ("\"includeArtifacts\": true\n  }", "\"includeArtifacts\": true\n  }, \"lint\": { \"rootPages\": \"fatal\" }", "lint.rootPages: must be off, warn or error"),
+    ("\"includeArtifacts\": true\n  }", "\"includeArtifacts\": true\n  }, \"lint\": { \"links\": \"off\" }", "lint: unknown field \"links\""),
+    ("\"includeArtifacts\": true\n  }", "\"includeArtifacts\": true\n  }, \"lint\": { \"unconnectedPages\": 7 }", "lint.unconnectedPages: must be off or an object"),
+    ("\"includeArtifacts\": true\n  }", "\"includeArtifacts\": true\n  }, \"lint\": { \"unconnectedPages\": { \"warnAfterDays\": -1 } }", "lint.unconnectedPages.warnAfterDays: must be a whole number of days"),
+    ("\"includeArtifacts\": true\n  }", "\"includeArtifacts\": true\n  }, \"lint\": { \"unconnectedPages\": { \"errorAfterDays\": \"x\" } }", "lint.unconnectedPages.errorAfterDays: must be a whole number of days"),
+    ("\"includeArtifacts\": true\n  }", "\"includeArtifacts\": true\n  }, \"lint\": { \"unconnectedPages\": { \"days\": 1 } }", "lint.unconnectedPages: unknown field \"days\""),
 ]
 
 /// Why the configuration `text` is refused, or nothing.
@@ -112,18 +129,17 @@ priv fn refusal(text: str) -> str needs { std.sys.Fs } {
 }
 
 test "every mistake in the configuration is named, alone and next to every other" {
-    for picks in wikid.proof.every([27, 27]) {
+    for picks in wikid.proof.every([44, 44]) {
         if picks[0] > picks[1] { continue }
         let (first, second) = (MISTAKES[picks[0]], MISTAKES[picks[1]])
         let text = wikid.repo.config().replace(first.0, first.1)
-        // Two changes to the same place can't stand together. A new name shows in later messages,
-        // and a log that is neither on nor off isn't read any further.
-        if picks[0] == 6 && (picks[1] == 7 || picks[1] == 8) || picks[0] == 14 && picks[1] > 14 && picks[1] < 18 { continue }
+        // Two changes to the same place can't stand together, and a new name shows in later messages.
+        if picks[0] == 5 && (picks[1] == 6 || picks[1] == 7) || picks[0] >= 38 && picks[0] != picks[1] { continue }
         if picks[0] != picks[1] && !text.contains(second.0) { continue }
         if picks[0] != picks[1] { text = text.replace(second.0, second.1) }
         provide { std.sys.MemFs } {
             let message = refusal(text)
-            let count = message.split("; ").len() - if picks.contains(19) { 1 } else { 0 }
+            let count = message.split("; ").len()
             let want: u64 = if picks[0] == picks[1] { 1 } else { 2 }
             let holds = message.starts_with("invalid /repo/w.json: ") && message.contains(first.2)
                 && message.contains(second.2) && count == want
@@ -134,16 +150,23 @@ test "every mistake in the configuration is named, alone and next to every other
 
 test "a value of the wrong shape is named once" {
     for (from, to, want) in [
-        ("\"chronology\": {", "\"chronology\": 7, \"x\": {", "config: unknown field \"x\"; chronology: must be an object"),
+        ("\"log\": {", "\"log\": 7, \"x\": {", "config: unknown field \"x\"; log: must be an object"),
+        ("\"artifacts\": {", "\"artifacts\": 7, \"x\": {", "config: unknown field \"x\"; artifacts: must be an object"),
         ("\"guide\": {", "\"guide\": 7, \"other\": {", "pageTypes.guide: must be an object; orient.sections.1.pageType: unknown page type \"guide\""),
         ("\"pageTypes\": {", "\"pageTypes\": [], \"x\": {", "config: unknown field \"x\"; pageTypes: must be an object; orient.sections.0.pageType: unknown page type \"decision\"; orient.sections.1.pageType: unknown page type \"guide\""),
         ("\"pageTypes\": {", "\"pageTypes\": {}, \"x\": {", "config: unknown field \"x\"; pageTypes: must define at least one page type; orient.sections.0.pageType: unknown page type \"decision\"; orient.sections.1.pageType: unknown page type \"guide\""),
-        ("\"scaffold\": true, \"required\": true", "\"scaffold\": true, \"required\": 1", "pageTypes.research.sourceList.required: must be true or false"),
-        ("\"scaffold\": false, \"required\": false", "\"scaffold\": false, \"required\": 1", "pageTypes.guide.sourceList.required: must be true or false"),
-        ("[\"PRODUCT.md\"]", "7", "repositoryContracts: must be a list"),
+        ("\"wiki\": {", "\"x\": {", "config: unknown field \"x\"; wiki.root: must be a non-empty string"),
+        ("{ \"sources\": { \"type\": \"pages\", \"required\": true } }", "7", "pageTypes.research.fields: must be an object"),
+        ("\"title\": { \"type\": \"string\", \"required\": true }", "\"title\": 7", "fields.title: must be an object"),
+        ("\"title\": { \"type\": \"string\", \"required\": true },\n    \"type\": { \"type\": \"string\"", "\"title\": 7,\n    \"type\": { \"type\": \"text\"", "fields.title: must be an object; fields.type.type: must be one of string, boolean, number, date, list, pages"),
+        ("\"default\": []", "\"default\": [\"a\", \"b\"], \"values\": [\"a\"]", "fields.sources.default: must be an allowed value of type pages"),
+        ("\"title\": { \"type\": \"string\", ", "\"title\": { ", "fields.title.type: must be a non-empty string"),
+        ("\"default\": []", "\"default\": \"x\"", "fields.sources.default: must be an allowed value of type pages"),
+        ("\"default\": []", "\"default\": [], \"values\": 7", "fields.sources.values: must be a list"),
+        ("[\"PRODUCT.md\"]", "7", "documents: must be a list"),
         ("\"concept\": {", "\"concept\": 7, \"Zed\": {", "pageTypes.concept: must be an object; pageTypes.Zed: must be lowercase kebab-case"),
-        ("\"Consequences\"]", "\"Consequences\", \"A\\nB\"]", "pageTypes.decision.body.requiredSections: required sections must be non-empty single-line H2 names"),
-        ("\"Consequences\"]", "\"Consequences\", \"A\\rB\"]", "pageTypes.decision.body.requiredSections: required sections must be non-empty single-line H2 names"),
+        ("\"Consequences\"]", "\"Consequences\", \"A\\nB\"]", "pageTypes.decision.requiredSections: required sections must be non-empty single-line H2 names"),
+        ("\"Consequences\"]", "\"Consequences\", \"A\\rB\"]", "pageTypes.decision.requiredSections: required sections must be non-empty single-line H2 names"),
         ("\"decision\", \"limit\": 5", "\"decision\", \"limit\": \"5\"", "orient.sections.0.limit: must be a whole number from 1 to 100"),
         ("\"decision\", \"limit\": 5", "\"decision\"", "orient.sections.0.limit: must be a whole number from 1 to 100"),
     ] {
@@ -157,13 +180,13 @@ test "a value of the wrong shape is named once" {
 test "values that a configuration may have are accepted" {
     let changes: [(str, str); 5] = [
         ("\"limit\": 5", "\"limit\": 100"), ("\"limit\": 5", "\"limit\": 1"), ("\"enabled\": true", "\"enabled\": false"),
-        ("\"version\": 1", "\"$$schema\": \"x\", \"version\": 1"), ("\"datePrefix\": true,", "\"datePrefix\": true, \"mustRemainMutable\": true,"),
+        ("\"version\": 1", "\"$$schema\": \"x\", \"version\": 1"),
+        ("\"default\": []", "\"default\": [\"a\", \"b\"], \"values\": [\"a\", \"b\"]"),
     ]
     for i in 0..5 {
         provide { std.sys.MemFs } {
             let c = parse(wikid.repo.config().replace(changes[i].0, changes[i].1), "/repo/w.json")?
             assert c.chronology.is_some() == (i != 2) && c.folders().len() == if i == 2 { 6 } else { 7 }
-            assert c.page_types[1].must_remain_mutable == (i == 4) && !c.page_types[0].must_remain_mutable
             assert c.sections[0].limit == if i == 0 { 100 } else if i == 1 { 1 } else { 5 }
         }
     }
@@ -172,8 +195,106 @@ test "values that a configuration may have are accepted" {
     }
 }
 
+/// The parts that a configuration can leave out.
+const PARTS: [str; 9] = [
+    "\"wiki\": { \"root\": \"wiki\", \"schema\": \"S.md\" }", "\"wiki\": { \"root\": \"wiki\", \"index\": \"i.md\" }", "\"documents\": [\"A.md\"]",
+    "\"fields\": { \"owner\": { \"type\": \"string\" } }", "\"relations\": [\"related\"]", "\"log\": { \"folder\": \"log\" }",
+    "\"artifacts\": { \"threads\": \"t\" }", "\"artifacts\": { \"visualizations\": \"v\" }", "\"orient\": { \"sections\": [{ \"id\": \"notes\", \"pageType\": \"note\", \"limit\": 1 }] }",
+]
+
+test "a part that the configuration leaves out is off" {
+    // One of three wikis and one of three kinds of artifacts, and every other part or not.
+    for picks in wikid.proof.every([3, 2, 2, 2, 2, 3, 2]) {
+        let parts: Vec<str> = ["\"version\": 1", "\"pageTypes\": { \"note\": { \"folder\": \"notes\" } }"]
+        parts.push(if picks[0] == 0 { "\"wiki\": { \"root\": \"wiki\" }" } else { PARTS[picks[0] - 1].clone() })
+        for i in 1..5 { if picks[i] == 1 { parts.push(PARTS[i + 1].clone()) } }
+        if picks[5] > 0 { parts.push(PARTS[picks[5] + 5].clone()) }
+        if picks[6] == 1 { parts.push(PARTS[8].clone()) }
+        provide { std.sys.MemFs } {
+            let c = parse("{${std.text.join(parts, ", ")}}", "/repo/w.json")?
+            let documents: Vec<str> = []
+            if picks[1] == 1 { documents.push("A.md") }
+            if picks[0] == 1 { documents.push("wiki/S.md") }
+            let folders: Vec<str> = []
+            if picks[4] == 1 { folders.push("log") }
+            folders.push("notes")
+            if picks[5] == 1 { folders.push("t") }
+            if picks[5] == 2 { folders.push("v") }
+            let holds = c.document_paths() == documents && c.folders() == folders && c.index.is_some() == (picks[0] == 2)
+                && c.fields.len() == picks[2] && c.page_types[0].fields.len() == picks[2] && c.relations.len() == picks[3]
+                && c.sections.len() == picks[6] && c.include_artifacts == (picks[5] > 0) && !c.page_types[0].date_prefix
+            wikid.proof.check(holds, picks)
+            assert c.page_types[0].template == "# {{title}}\n\nTODO\n"
+            if picks[0] != 1 { assert !c.render_index("i.md", "T").contains("Root files") }
+        }
+    }
+}
+
+test "a type adds fields to the shared ones and replaces those with the same name" {
+    provide { std.sys.MemFs } {
+        let shared = "{ \"a\": { \"type\": \"string\" }, \"b\": { \"type\": \"number\", \"values\": [1, 2] } }"
+        let own = "{ \"c\": { \"type\": \"date\" }, \"a\": { \"type\": \"list\", \"required\": true } }"
+        let types = "{ \"x\": { \"folder\": \"x\", \"fields\": $own, \"requiredSections\": [\"A\", \"B\"] }, \"y\": { \"folder\": \"y\" } }"
+        let c = parse("{ \"version\": 1, \"wiki\": { \"root\": \"w\" }, \"fields\": $shared, \"pageTypes\": $types }", "/repo/w.json")?
+        let names: Vec<str> = []
+        for f in c.page_types[0].fields { names.push("${f.name}${if f.required { "!" } else { "" }}${if f.is_list() { "[]" } else { "" }}") }
+        assert names == ["a![]", "b", "c"] && c.page_types[1].fields.len() == 2 && !c.page_types[1].fields[0].is_list()
+        assert c.page_types[0].template == "# {{title}}\n\n## A\n\nTODO\n\n## B\n\nTODO\n"
+        let b = c.fields[1].clone()
+        assert b.accepts("1") && b.accepts("2") && !b.accepts("3") && !b.accepts("one") && !b.accepts("")
+    }
+}
+
+test "a field accepts exactly the texts of its kind" {
+    let texts: [str; 9] = ["", "a", "true", "false", "True", "12", "-1.5e3", "2026-02-28", "2026-02-29"]
+    for (kind, want) in [
+        (FieldKind.Text, "11111111"), (FieldKind.List, "11111111"), (FieldKind.Pages, "11111111"),
+        (FieldKind.Boolean, "01100000"), (FieldKind.Number, "00001100"), (FieldKind.Date, "00000010"),
+    ] {
+        let f = Field { name: "f", kind, required: false, values: [], default: .None }
+        let got = ""
+        for i in 1..9 { got.push(if f.accepts(texts[i]) { "1" } else { "0" }) }
+        assert got == want && !f.accepts("")
+    }
+}
+
+test "a field name is a letter with letters, digits, hyphens and underscores behind it" {
+    wikid.proof.lists(6, 4) { picks =>
+        let name = wikid.proof.spell(["a", "Z", "7", "-", "_", " "], picks)
+        is_field_name(name) == (picks.len() > 0 && picks[0] < 2 && !picks.contains(5))
+    }.check()
+}
+
+test "every check has a level, and the ages can be left out" {
+    let keys: [str; 7] = ["rootPages", "unmappedFolders", "duplicateNames", "brokenReferences", "brokenWikilinks", "ambiguousWikilinks", "supersededPages"]
+    for picks in wikid.proof.every([7, 4]) {
+        provide { std.sys.MemFs } {
+            let level = ["", "off", "warn", "error"][picks[1]]
+            let part = if picks[1] == 0 { "" } else { ", \"lint\": { \"${keys[picks[0]]}\": \"$level\" }" }
+            let k = parse(wikid.repo.config().replace("\"version\": 1", "\"version\": 1$part"), "/repo/w.json")?.checks
+            let all = [k.root_pages, k.unmapped_folders, k.duplicate_names, k.broken_references, k.broken_wikilinks, k.ambiguous_wikilinks, k.superseded_pages]
+            for i in 0..7 {
+                let usual = if i == 4 { "warn" } else { "error" }
+                let got = match all[i] { .Off => "off", .Warn => "warn", .Error => "error" }
+                wikid.proof.check(got == if i == picks[0] && picks[1] > 0 { level } else { usual }, picks)
+            }
+            assert k.warn_after.is_none() && k.error_after.is_none()
+        }
+    }
+    let none: Option<u64> = .None
+    for (text, warn, fail_at) in [
+        ("\"off\"", none, none), ("{}", none, none), ("{ \"warnAfterDays\": 0 }", .Some(0), none), ("{ \"errorAfterDays\": 9 }", none, .Some(9)),
+    ] {
+        provide { std.sys.MemFs } {
+            let config = wikid.repo.config().replace("\"version\": 1", "\"version\": 1, \"lint\": { \"unconnectedPages\": $text }")
+            let k = parse(config, "/repo/w.json")?.checks
+            assert k.warn_after == warn && k.error_after == fail_at
+        }
+    }
+}
+
 test "no two places of a wiki overlap" {
-    let places: [str; 7] = ["\"concepts\"", "\"path\": \"log\"", "\"threads\": \"threads\"", "\"visualizations\": \"visualizations\"", "\"SCHEMA.md\"", "\"index.md\"", "\"PRODUCT.md\""]
+    let places: [str; 7] = ["\"concepts\"", "\"folder\": \"log\"", "\"threads\": \"threads\"", "\"visualizations\": \"visualizations\"", "\"SCHEMA.md\"", "\"index.md\"", "\"PRODUCT.md\""]
     let paths: [(str, str, bool); 6] = [("a", "a", true), ("a", "a/b", true), ("a/b", "a", true), ("a", "ab", false), ("a", "c", false), ("a/b", "a/c", false)]
     for picks in wikid.proof.every([7, 7, 6]) {
         if picks[0] >= picks[1] { continue }
@@ -273,4 +394,32 @@ test "a missing or unreadable configuration is a usage error" {
             assert got == wikid.EXIT_USAGE
         }
     }
+}
+
+/// The value at the end of `path`, whose steps are separated by spaces.
+priv fn follow(v: std.json.Value, path: str) -> std.json.Value {
+    let found = v.clone()
+    for step in path.split(" ") { found = found.get(step) ?? .Null }
+    found
+}
+
+test "schema.json names the same keys, kinds and defaults as the program" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("schema.json")? }
+    let schema = std.json.Value.parse(text)?
+    let ages = follow(schema, "properties lint properties unconnectedPages oneOf").at(1) ?? .Null
+    let kinds: Vec<str> = []
+    for (name, _) in FIELD_KINDS { kinds.push(name.clone()) }
+    let part: [(std.json.Value, Vec<str>); 11] = [
+        (schema.clone(), CONFIG_KEYS.to_vec()), (follow(schema, "properties wiki"), WIKI_KEYS.to_vec()),
+        (follow(schema, "properties log"), LOG_KEYS.to_vec()), (follow(schema, "properties log properties vocabulary"), VOCABULARY_KEYS.to_vec()),
+        (follow(schema, "properties artifacts"), ARTIFACT_KEYS.to_vec()), (follow(schema, "properties orient"), ORIENT_KEYS.to_vec()),
+        (follow(schema, "properties orient properties sections items"), SECTION_KEYS.to_vec()), (follow(schema, "properties lint"), LINT_KEYS.to_vec()),
+        (ages, AGE_KEYS.to_vec()), (follow(schema, "definitions field"), FIELD_KEYS.to_vec()), (follow(schema, "definitions pageType"), TYPE_KEYS.to_vec()),
+    ]
+    for (object, keys) in part {
+        let names: Vec<str> = []
+        if object.get_view("properties") is .Some(.Object { keys: found, .. }) { for i in 0..found.len() { names.push(found.get(i).clone()) } }
+        assert names == keys
+    }
+    assert follow(schema, "definitions field properties type enum") == wikid.output.strings(kinds)
 }

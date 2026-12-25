@@ -1,14 +1,16 @@
 {
   "name": "@t0dorakis/wikid",
   "version": "0.1.0",
-  "description": "Fast search and checks for a Markdown wiki in your repository",
+  "description": "The memory of your coding agents: decisions, experiments and runbooks as Markdown in your repository",
   "keywords": [
     "wiki",
     "markdown",
     "search",
     "cli",
     "agents",
-    "documentation"
+    "documentation",
+    "adr",
+    "runbook"
   ],
   "license": "MIT",
   "author": "Theodor Hillmann",

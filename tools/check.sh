@@ -1,5 +1,6 @@
 #!/bin/sh
-# Checks types, ownership and lint rules in less than a second. A warning counts as a failure.
+# Checks types, ownership, lint rules and our own wiki in a few seconds. A warning of Blood counts
+# as a failure.
 set -eu
 cd "$(dirname "$0")/.."
 blood check
@@ -8,3 +9,5 @@ case "$findings" in
   *'"warnings":0,'* | *'"warnings": 0,'*) ;;
   *) blood lint >&2; echo "blood lint has warnings" >&2; exit 1 ;;
 esac
+# Uses the program from this folder, so WikiD always checks its own wiki with its newest rules.
+report=$(blood run . -- lint) || { echo "$report" >&2; exit 1; }
