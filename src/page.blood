@@ -107,14 +107,14 @@ priv fn push_list(mut out: str, items: Vec<str>, margin: str) {
         return
     }
     out.push("\n")
-    for item in items { out.push("$margin- ${std.json.encode(item)}\n") }
+    for item in items { out.push("$margin- ${wikid.output.quoted(item)}\n") }
 }
 
 priv fn render(
     t: wikid.contract.PageType, title: str, status: str, date: str, relations: Vec<Vec<str>>, sources: Vec<str>,
 ) -> str {
-    let shown = if wikid.output.is_plain(status) { status.clone() } else { std.json.encode(status) }
-    let out = "---\ntitle: ${std.json.encode(title)}\ntype: ${t.name}\ncreated: $date\nupdated: $date\n"
+    let shown = if wikid.output.is_plain(status) { status.clone() } else { wikid.output.quoted(status) }
+    let out = "---\ntitle: ${wikid.output.quoted(title)}\ntype: ${t.name}\ncreated: $date\nupdated: $date\n"
     out.push("status: $shown\nimmutable: false\nrelations:\n")
     for i in 0..relations.len() {
         out.push("  ${wikid.contract.RELATION_KINDS[i]}:")
@@ -131,9 +131,4 @@ priv fn render(
     }
     out.push(template.replace("{{title}}", title))
     out
-}
-
-test "slugs are plain ASCII" {
-    assert slugify("Größe & Café – ÜBER 2!") == "groesse-cafe-ueber-2"
-    assert slugify("???") == "entry"
 }

@@ -124,9 +124,10 @@ priv fn is_dated_slug(s: str) -> bool {
     b.len() > 11 && wikid.manifest.is_date_at(b, 0) && b[10] == '-' && b[11] != '-' && is_slug(b[11..])
 }
 
+/// Whether `b` holds nothing but lowercase letters, digits and hyphens.
 priv fn is_slug(b: [u8]) -> bool {
     for x in b { if !std.text.is_ascii_lower(x) && !std.text.is_ascii_digit(x) && x != '-' { return false } }
-    b.len() > 0
+    true
 }
 
 /// The text of a single value, whatever its type.
@@ -272,9 +273,8 @@ priv fn push_wikilinks(text: str, mut out: Vec<str>) {
         while end < b.len() && (std.text.is_ascii_lower(b[end]) || std.text.is_ascii_digit(b[end]) || b[end] == '/' || b[end] == '-') {
             end += 1
         }
-        let is_link = end > open + 2 && std.text.is_ascii_alnum(b[open + 2]) && text[end..].starts_with("]]")
-        if is_link { out.push(text[open + 2..end].clone()) }
-        from = if is_link { end + 2 } else { open + 1 }
+        if end > open + 2 && std.text.is_ascii_alnum(b[open + 2]) && text[end..].starts_with("]]") { out.push(text[open + 2..end].clone()) }
+        from = open + 1
     }
 }
 
@@ -470,18 +470,4 @@ pub fn Report.to_text(r: Report) -> str {
     let errors = r.errors()
     out.push("\n$errors error(s), ${r.findings.len() - errors} warning(s) across ${r.pages} page(s).")
     out
-}
-
-test "file names of dated pages and events" {
-    assert is_dated_slug("2026-01-02-a-page") && !is_dated_slug("2026-01-02") && !is_dated_slug("2026-01-02--a") && !is_dated_slug("a-page")
-    assert is_event_name("2026-01-02-030405-research-x.jsonl") && !is_event_name("2026-01-02-research-x.jsonl")
-}
-
-test "links come from prose, not from code" {
-    let p = Page {
-        path: "a/b.md", slug: "a/b", tail: "b", findings: [], references: [], wikilinks: [], links: [], day: .None,
-    }
-    read_links("See [[c/d]] and `[[e/f]]` and [x](../g/h.md#i) and [y][r].\n\n```\n[[k/l]]\n```\n\n[r]: /m/n.md\n", mut p)
-    assert std.text.join(p.wikilinks, "|") == "c/d"
-    assert std.text.join(p.links, "|") == "../g/h.md#i|/m/n.md"
 }

@@ -1,13 +1,12 @@
 /// `wikid find`: ranked pages with the lines that matched.
 namespace wikid.find
 
-pub const DEFAULT_LIMIT: u64 = 8
 pub const MAX_LIMIT: u64 = 50
 
 /// What to look for and which part of the ranking to show.
 pub struct Options {
     pub query: str
-    pub limit: u64 = DEFAULT_LIMIT
+    pub limit: u64
     pub offset: u64 = 0
     pub kind: Option<str> = .None
     pub status: Option<str> = .None

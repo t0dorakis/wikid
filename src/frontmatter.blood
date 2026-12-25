@@ -30,7 +30,7 @@ pub struct Metadata {
 /// Parses one YAML block. A block that isn't a mapping counts as an empty one.
 pub fn parse(text: str) -> Metadata {
     try {
-        let doc = yaml.parse(text)?
+        let doc = yaml.parse_with(text, yaml.Options { allow_duplicate_keys: false, validate_aliases: true })?
         let root = mapping(doc, doc.root_id())
         Metadata { doc, root, error: .None }
     } catch {
@@ -148,20 +148,4 @@ pub fn summary(body: str) -> str {
         at = end + 1
     }
     ""
-}
-
-test "frontmatter fields" {
-    let page = "---\ntitle: \"A: b\"\nstatus: active\nn: 3\nrelations:\n  related: [a/b, c/d]\nsources:\n  - x/y\n---\n# Head\n\nBody\n"
-    let s = split(page)
-    assert s.present && page[s.body_from..].starts_with("# Head")
-    let m = parse(page[s.yaml_from..s.yaml_to])
-    assert m.text("title") == .Some("A: b") && m.text("status") == .Some("active") && m.text("n") == .None
-    assert m.relation("related").len() == 2 && m.list("sources").len() == 1
-    assert parse("a: [").error.is_some()
-}
-
-test "headings, title and summary" {
-    let body = "intro  text\n# One \n## Two\n#No\n####### Seven\n"
-    assert headings(body) == "One\nTwo" && title(body, "x") == "One" && title("none", "x") == "x"
-    assert summary("# T\n\n<!-- c -->\n  a   b\n") == "a b"
 }

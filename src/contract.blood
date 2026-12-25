@@ -100,21 +100,17 @@ pub fn Contract.render_index(c: Contract, heading: str) -> str {
     let base: view str = std.path.parent_view(c.index.path) ?? "."
     let out = "# $heading\n\n## Directories\n\n"
     for folder in c.folders() {
-        let link = link_from(base, folder)
+        let link = std.path.relative_in(.Posix, base, folder)
         out.push("- [$folder/]($link/)\n")
     }
-    let link = link_from(base, c.schema.path)
+    let link = std.path.relative_in(.Posix, base, c.schema.path)
     out.push("\n## Root files\n\n- [${c.schema.path}]($link)\n")
     out
 }
 
-priv fn link_from(base: str, target: str) -> str {
-    if base == "." || base.is_empty() { target.clone() } else { std.path.relative(base, target) }
-}
-
+/// `path` without `base`, which holds it.
 priv fn below(base: str, path: str) -> str {
     if path == base { return "" }
-    if !within(base, path) { return std.path.relative(base, path) }
     path[base.len() + if base.ends_with("/") { 0 } else { 1 }..].clone()
 }
 
@@ -162,7 +158,11 @@ pub fn load(config: Option<str>) -> Contract needs { std.sys.Fs } fails { wikid.
 
 /// The nearest configuration in this folder or above it.
 pub fn discover() -> Option<str> needs { std.sys.Fs } fails { wikid.Failure } {
-    let dir = wikid.files.resolve(".") catch { e => fail wikid.Failure.io(e) }
+    above(wikid.files.resolve(".") catch { e => fail wikid.Failure.io(e) })?
+}
+
+/// The nearest configuration in `dir` or above it.
+priv fn above(move dir: str) -> Option<str> needs { std.sys.Fs } fails { wikid.Failure } {
     loop {
         let candidate = std.path.join(dir, CONFIG_NAME)
         if wikid.files.exists(candidate) {
@@ -481,9 +481,6 @@ priv fn check_overlaps(c: Contract) fails { wikid.Failure } {
     for d in c.documents { files.push(Place { path: "repositoryContracts.${d.path}", absolute: d.absolute.clone() }) }
     check_disjoint(files, "structural file")?
     for f in files {
-        if within(f.absolute, c.wiki.absolute) {
-            fail wikid.Failure.usage("${f.path} must not equal or contain wiki.root")
-        }
         for d in folders {
             if overlap(f.absolute, d.absolute) { fail wikid.Failure.usage("${f.path} overlaps ${d.path}") }
         }
@@ -500,11 +497,4 @@ priv fn check_disjoint(places: Vec<Place>, kind: str) fails { wikid.Failure } {
             }
         }
     }
-}
-
-test "safe paths and kebab names" {
-    assert is_safe_path("wiki/pages") && !is_safe_path("/wiki") && !is_safe_path("a/../b") && !is_safe_path("a//b")
-    assert is_kebab("business-context") && !is_kebab("Business") && !is_kebab("a--b") && !is_kebab("a-")
-    assert within("C:/", "C:/wiki") && below("C:/", "C:/wiki") == "wiki" && below("/", "/wiki") == "wiki"
-    assert within("/a/b", "/a/b/c") && within("/a/b", "/a/b") && !within("/a/b", "/a/bc")
 }

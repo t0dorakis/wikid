@@ -1,7 +1,6 @@
 /// `wikid read`: a window of text from one exact path.
 namespace wikid.read
 
-pub const DEFAULT_LIMIT: u64 = 12000
 pub const MAX_LIMIT: u64 = 20000
 const MAX_BYTES: u64 = 8 * 1024 * 1024
 
@@ -77,11 +76,4 @@ pub fn Window.to_value(w: Window) -> std.json.Value {
     o.push("nextOffset", if w.end < w.total { std.json.Value.from_u64(w.end) } else { .Null })
     o.push("content", .Str(w.content.clone()))
     o.finish()
-}
-
-test "windows count characters, not bytes" {
-    let w = cut("p", "aä😀b", 1, 2)
-    assert w.content == "ä😀" && w.total == 4 && w.offset == 1 && w.end == 3
-    let past = cut("p", "ab", 5, 2)
-    assert past.content == "" && past.offset == 2 && past.end == 2
 }

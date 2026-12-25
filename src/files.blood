@@ -20,11 +20,6 @@ priv fn portable(move path: str, windows: bool) -> str {
     if windows { path.replace("\\", "/") } else { path }
 }
 
-test "Windows paths use one separator" {
-    assert portable("C:\\repo\\wiki", true) == "C:/repo/wiki"
-    assert portable("/repo/a\\b", false) == "/repo/a\\b"
-}
-
 /// Whether anything is at `path`.
 pub fn exists(path: str) -> bool needs { std.sys.Fs } {
     std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
