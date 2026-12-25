@@ -3,7 +3,7 @@
   "version": 1,
   "command": "blood run . --",
   "wiki": { "root": "wiki", "schema": "SCHEMA.md", "index": "index.md" },
-  "documents": ["README.md", "AGENTS.md", "skills/wikid/SKILL.md", "skills/wikid/references/setup.md"],
+  "documents": ["README.md", "GOALS.md", "AGENTS.md", "skills/wikid/SKILL.md", "skills/wikid/references/setup.md"],
   "fields": {
     "title": { "type": "string", "required": true },
     "type": { "type": "string", "required": true },
@@ -31,6 +31,7 @@
       "folder": "experiments",
       "datePrefix": true,
       "fields": {
+        "goal": { "type": "string", "required": true, "values": ["knowledge", "context", "speed"] },
         "status": {
           "type": "string",
           "required": true,

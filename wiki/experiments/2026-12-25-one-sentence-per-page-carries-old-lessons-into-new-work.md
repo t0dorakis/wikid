@@ -5,6 +5,7 @@ description: "A list of 30 pages with one lesson each brought old knowledge into
 created: 2026-12-25
 updated: 2026-12-25
 status: running
+goal: knowledge
 relations:
   supersedes: []
   related:
