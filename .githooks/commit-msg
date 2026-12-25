@@ -1,0 +1,3 @@
+#!/bin/sh
+# The commit subject becomes the pull request title, which decides the next version.
+exec tools/check-subject.sh "$(head -n 1 "$1")"

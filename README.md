@@ -13,7 +13,14 @@ WikiD is young, and it is written in [Blood](https://github.com/anomalyco/blood)
 
 ## Install
 
-You need Blood 0.0.22.
+```sh
+npm install --save-dev @t0dorakis/wikid
+npx wikid --help
+```
+
+npm fetches only the program for your system, about 1.2 MB. pnpm and Bun work too. The npm command starts through Node, which adds 10 to 100 ms to each call. A program that you build yourself starts directly.
+
+To build it, you need Blood 0.0.22:
 
 ```sh
 git clone https://github.com/t0dorakis/wikid
@@ -134,15 +141,21 @@ WIKID=$PWD/wikid RG=$(which rg) node bench/compare.mjs /tmp/bench-wiki
 ## Develop
 
 ```sh
-blood check
+git config core.hooksPath .githooks # once: check every commit and push
+tools/check.sh                      # types and lint rules
 blood test
-blood lint
 node tools/mutate.mjs find
 ```
 
 The tests are bounded proofs. Each one checks a rule for every case of a finite space, for example all command sequences up to a fixed length. `tools/mutate.mjs` plants mistakes in a module, one at a time, and shows which ones the tests miss.
 
 `tools/gen-unicode.mjs` writes `src/unicode_tables.blood`.
+
+### Release
+
+1. Every change on `main` updates a pull request with the next version and its changelog. The commit subjects decide the version: `fix:` raises the last number and `feat:` raises the middle one.
+2. Merge that pull request. GitHub tests and builds every program, installs the packages on macOS, Linux and Windows, and hands them to npm.
+3. Approve the packages under "Staged Packages" on npmjs.com. Users can install the version after that.
 
 ## Credits
 

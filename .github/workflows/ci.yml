@@ -1,0 +1,86 @@
+# Checks every pull request. `passed` is the one check that `main` requires.
+name: ci
+on:
+  pull_request:
+  # The release workflow starts this for its pull request, because GitHub doesn't.
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # the title and the list of files
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+      workflows: ${{ steps.files.outputs.workflows }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find out what changed
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.pull_request.number }}
+        run: |
+          code=true workflows=true
+          if [ -n "$PULL" ]; then
+            # Reads the title now, so that a new run accepts a corrected one.
+            tools/check-subject.sh "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PULL" --jq .title)"
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PULL/files" --jq '.[] | .filename, (.previous_filename // empty)')
+            # Text, benchmarks and helper scripts don't change a program or a package.
+            grep -qvE '^(AGENTS|CLAUDE|SECURITY)\.md$|^README\.md$|^bench/|^\.githooks/|^\.github/dependabot\.yml$' <<< "$files" || code=false
+            grep -qE '^\.github/|^tools/check-workflows\.sh$' <<< "$files" || workflows=false
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "workflows=$workflows" >> "$GITHUB_OUTPUT"
+
+  workflows:
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh extension install github/gh-actions-lock --pin v0.5.1
+          tools/check-workflows.sh
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build.yml
+    with:
+      release: ${{ github.event_name == 'workflow_dispatch' }}
+
+  passed:
+    needs: [changes, workflows, build]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail unless every job passed or had nothing to do
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          CHANGES: ${{ needs.changes.result }}
+        run: |
+          echo "$RESULTS"
+          [ "$CHANGES" = success ] && [[ ! "$RESULTS" =~ failure|cancelled ]]

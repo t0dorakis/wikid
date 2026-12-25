@@ -1,0 +1,70 @@
+# Tests WikiD, builds its programs, and installs the npm packages as a user would.
+name: build
+on:
+  workflow_call:
+    inputs:
+      release:
+        description: Build for macOS too, and keep all packages.
+        type: boolean
+        default: false
+permissions: {}
+defaults:
+  run:
+    shell: bash
+jobs:
+  program:
+    name: build on ${{ matrix.os }}
+    strategy:
+      matrix:
+        # These standard runners are free for public repositories. A Mac often has a long queue, so
+        # only a release and its pull request wait for one.
+        os: ${{ fromJSON(inputs.release && '["ubuntu-24.04-arm","ubuntu-24.04","macos-15"]' || '["ubuntu-24.04-arm","ubuntu-24.04"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Blood
+        if: runner.os == 'macOS'
+        run: |
+          npm/install-blood.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Test and build
+        run: npm/build.sh programs
+      - name: Pack
+        run: node npm/pack.mjs programs packages
+      - name: Install and run
+        run: node npm/test-install.mjs packages
+      # Every machine packs the same main package. The one from Linux ARM is released.
+      - name: Drop the copy of the main package
+        if: matrix.os != 'ubuntu-24.04-arm'
+        run: rm packages/t0dorakis-wikid-[0-9]*.tgz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.release || matrix.os == 'ubuntu-24.04-arm'
+        with:
+          name: packages-${{ matrix.os }}
+          path: packages/*.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  windows:
+    name: install on windows-2025
+    needs: program
+    runs-on: windows-2025
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-ubuntu-24.04-arm
+          path: packages
+      - name: Install and run
+        run: node npm/test-install.mjs packages

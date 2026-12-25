@@ -1,0 +1,3 @@
+#!/bin/sh
+PATH="$HOME/.blood/bin:$PATH"
+exec blood test
