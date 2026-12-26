@@ -1,6 +1,6 @@
 {
   "name": "@t0dorakis/wikid",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "The memory of your coding agents: decisions, experiments and runbooks as Markdown in your repository",
   "keywords": [
     "wiki",
