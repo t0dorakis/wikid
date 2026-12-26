@@ -358,7 +358,7 @@ You decide where it goes and how it reads:
 - When there are no instructions yet, create `AGENTS.md`. Most agents read it.
 - Don't send agents to the schema page or the index before a search. `find` already says what each page teaches, and every extra file costs time. The schema page is for writing.
 - Fit the text to the page types, the folder and the command of this repository. Merge it with rules about knowledge or documentation that exist, and remove what contradicts it.
-- Keep it short, because some repositories limit the size of these files. But keep all five rules and the exact `find` command. Most of all, keep the line `Past work:`, because only half of the agents searched without it. `guide` holds the details and always matches the installed version.
+- Keep it short, because some repositories limit the size of these files. But keep all five rules. Most of all, keep the exact `find` command, because few agents search when the instructions only point to a skill or a folder. `guide` holds the details and always matches the installed version.
 
 The npm package also contains the same text as a skill, in `node_modules/@t0dorakis/wikid/skills/wikid`. Link or copy it only when the repository manages its skills.
 
