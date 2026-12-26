@@ -50,7 +50,8 @@ Gaps today: we have not measured cost without a match, upkeep or dead weight. Ou
 
 1. Name one goal in the field `goal`. The other two are guardrails.
 2. Write the decision rule with a number before the first run.
-3. Keep a change when its goal improves by more than chance and no guardrail breaks.
-4. These limits apply when the page names no others: `find` gets at most 10% slower, an agent reads at most 10% more new tokens, and no fewer plans use the old lesson. Blind obedience and wrong memory must not grow at all.
-5. Repeat a result with a second round and in a second repository before you call it `validated`.
-6. Write down what failed. It saves the next agent the same attempt.
+3. Before the first run, ask a few agents in every version what their instructions say. Commit all files first, because agents look at open changes in Git. One of our tests compared agents that never got the instructions.
+4. Keep a change when its goal improves by more than chance and no guardrail breaks.
+5. These limits apply when the page names no others: `find` gets at most 10% slower, an agent reads at most 10% more new tokens, and no fewer plans use the old lesson. Blind obedience and wrong memory must not grow at all.
+6. Repeat a result with a second round and in a second repository before you call it `validated`.
+7. Write down what failed. It saves the next agent the same attempt.
