@@ -84,6 +84,7 @@ pub struct Place { pub path: str, pub absolute: str }
 pub enum Level { Off, Warn, Error }
 
 /// The checks of `lint` that no other part of the configuration decides.
+@derive(Copy)
 pub struct Checks {
     pub root_pages: Level
     pub unmapped_folders: Level
