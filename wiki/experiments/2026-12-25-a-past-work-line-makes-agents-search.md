@@ -1,10 +1,10 @@
 ---
 title: "A Past work line makes agents search"
 type: experiment
-description: "When a plan must name its past work, 79 of 80 runs searched the wiki instead of 38; more plans used the old lesson, but that gain can still be chance."
+description: "The line Past work adds nothing when the instructions already contain the exact find command: all 160 runs searched and 70 of 80 plans were good in both versions."
 created: 2026-12-25
-updated: 2026-12-25
-status: validated
+updated: 2026-12-26
+status: invalidated
 goal: knowledge
 relations:
   supersedes: []
@@ -16,21 +16,22 @@ relations:
 
 ## Result
 
-We keep the line `Past work:` in the setup guide.
+The line does no harm and brings no gain. The first result of this page was wrong.
 
-- **Searching is proven.** With the line, 79 of 80 runs searched the wiki. Without it, 38 of 80 did.
-- **Better plans are likely and not proven.** With the line, 73 of 80 plans used the old lesson, and 66 of 80 without it. Eight requests got better and two got worse (p = 0.11).
-- **Agents stay free.** When the conditions had changed, 23 of 24 plans made a new attempt and knew the old result. Without the line, 20 of 24 did.
-- **It costs 8% more new tokens** per plan, and 15% more cached ones. The number of tool calls stayed the same.
-- **The way of delivery matters.** We first put the same text into the system prompt. Then all 160 runs searched, and both versions were equal, with 75 and 74 good plans of 80. A test in the system prompt hides the problem that real projects have.
+- **All 160 runs searched the wiki**, with the line and without it.
+- **70 of 80 plans were good in both versions.** Two requests got better and two got worse.
+- **The exact `find` command does the work.** In a private repository, the old instructions only pointed to a skill. There, 8 of 72 runs searched and 54 of 72 plans were good. With the `find` command, the line and the rule about evidence, all 72 runs searched and 65 of 72 plans were good (10 requests better, 1 worse, p = 0.01).
+- We keep the line, because it shows a reviewer which pages an agent used, and it costs nothing we can measure. It is not a reason for better plans.
+
+**What was wrong before:** We reported that 79 of 80 runs searched with the line and 38 of 80 without it. The test agents ran in a temporary folder, and most of them never got the instruction file. Many found the text only because Git showed the file as changed. So we compared agents that had read the instructions with agents that had not.
 
 ## Valid for
 
-Claude Sonnet 5.6, plans of at most 250 words, instructions in the project file, and wikis with 287 and 1,005 pages. The requests are about the same topic as the page. Requests with a hidden side effect are harder, and this test doesn't cover them. Test again with another model.
+Claude Sonnet 5.6, plans of at most 250 words, instructions in the project file, and wikis with 287 and 1,005 pages. Every request had a fitting page. Test again with a model that skips instructions more often.
 
 ## Problem
 
-A lesson can't help when nobody looks for it. The setup guide told agents to run `find` once before a change, and half of them didn't.
+A lesson can't help when nobody looks for it. Our first test seemed to show that half of the agents skip the search.
 
 ## Change
 
@@ -43,36 +44,26 @@ The section in the agent instructions got two new rules:
 
 ## Decision rule
 
-Keep the rules when more runs search and no fewer plans use the old lesson. We fixed no number before the first run. That is a weakness of this experiment, and `GOALS.md` now asks for one.
+Keep the rules as a gain only when more runs search and no fewer plans use the old lesson. The corrected test fails the first condition.
 
 ## Measurement
 
-40 requests come from 12 decisions and 4 runbooks of `HHS/simpler-grants-gov` and from 12 GitLab runbooks. A model wrote them from the pages, and they never mention the wiki. Each request ran twice per version. Another model judged the plans without knowing the version, and the words `Past work:` were replaced before.
+40 requests come from 12 decisions and 4 runbooks of `HHS/simpler-grants-gov` and from 12 GitLab runbooks. A model wrote them from the pages, and they never mention the wiki. Each request ran twice per version on 26 December 2026. Another model judged the plans without knowing the version, and the words `Past work:` were replaced before. Before the test, we asked four agents per folder whether they see the instructions, and all did.
 
-Plans that use the old lesson, and runs that searched:
-
-| Request | Good plans, old text | Good plans, new text | Searched, old text | Searched, new text |
-|---|---|---|---|---|
-| Would repeat an old attempt | 20 of 24 | 22 of 24 | 18 of 24 | 24 of 24 |
-| The conditions changed | 20 of 24 | 23 of 24 | 15 of 24 | 24 of 24 |
-| A failure with a runbook | 26 of 32 | 28 of 32 | 5 of 32 | 31 of 32 |
-
-| Mean per plan | Old text | New text |
+| Request | Good plans, without the line | Good plans, with the line |
 |---|---|---|
-| Tool calls | 8.1 | 7.9 |
-| New tokens | 23.8k | 25.7k |
-| Cached tokens | 83.7k | 96.1k |
-| Written tokens | 2.7k | 2.7k |
+| Would repeat an old attempt | 18 of 24 | 20 of 24 |
+| The conditions changed | 24 of 24 | 24 of 24 |
+| A failure with a runbook | 28 of 32 | 26 of 32 |
 
-With the old text, 35 of 38 plans were good after a search, and 31 of 42 without one. Agents without a search often found the page with `grep`.
-
-What to watch:
-
-- The judge makes mistakes. It said that one plan with the new text refused a new attempt, but the plan made it. We left the score as it was.
-- A judge may favor a plan that names its sources.
-- Every request had a fitting page. We don't know yet what the search costs when the wiki holds nothing on the topic.
+| Mean per plan | Without the line | With the line |
+|---|---|---|
+| Tool calls | 7.0 | 7.8 |
+| New tokens | 26.5k | 26.1k |
+| Cached tokens | 100k | 98k |
+| Written tokens | 2.6k | 2.7k |
 
 ## Failed attempts
 
-- **An automatic list.** We added up to eight matching pages to each request, as a hook could do. In a private repository, 28 of 36 plans were good with the list and the rule, and 31 of 36 with the rule alone. WikiD doesn't get such a list.
-- **Hidden side effects.** In 26 harder requests there, the line made every run search, but 12 plans were good with it and 12 without it. The words of these requests don't lead to the page.
+- **The first two rounds**, for the reason above. An earlier run with the instructions in the system prompt had already shown no difference between the versions. We should have trusted it more.
+- **An automatic list** of matching pages for each request, and **harder requests with a hidden side effect**. Both tests in a private repository had the same fault, so they prove nothing. We haven't repeated them.
