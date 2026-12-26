@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.2](https://github.com/t0dorakis/wikid/compare/v0.1.1...v0.1.2) (2026-12-26)
+
+
+### Features
+
+* let pages stay next to the code ([#13](https://github.com/t0dorakis/wikid/issues/13)) ([b37e0ae](https://github.com/t0dorakis/wikid/commit/b37e0aedc0e569bcb8155a7198d4bbc1ea08d4c2))
+
+
+### Bug Fixes
+
+* correct why the guide asks for a line about past work ([#14](https://github.com/t0dorakis/wikid/issues/14)) ([5d5da09](https://github.com/t0dorakis/wikid/commit/5d5da09cc024e041711296f08e916c066616c5b1))
+
 ## [0.1.1](https://github.com/t0dorakis/wikid/compare/v0.1.0...v0.1.1) (2026-12-25)
 
 
