@@ -372,7 +372,7 @@ test "wikilinks are lowercase paths between double brackets" {
 
 test "a paragraph without a link doesn't hide the next one" {
     wikid.proof.lists(4, 5) { picks =>
-        let p = Page { path: "", slug: "", tail: "", findings: [], references: [], wikilinks: [], links: [], status: "", day: .None, deadlines: [] }
+        let p = Page { path: "", is_nearby: false, slug: "", tail: "", findings: [], references: [], wikilinks: [], links: [], status: "", day: .None, deadlines: [] }
         read_links(wikid.proof.spell(["plain\n\n", "[[a]]\n\n", "# T\n\n", "```\n[[b]]\n```\n\n"], picks), mut p)
         let want: u64 = 0
         for i in picks { if i == 1 { want += 1 } }
@@ -387,7 +387,7 @@ test "links are read from prose only" {
         ("`[x](y.md)`", "", ""), ("[a [b](c.md)", "", "c.md"), ("no brackets", "", ""), ("Plain.\n\n[[a]]", "a", ""),
     ]
     for (text, wikilinks, links) in texts {
-        let p = Page { path: "", slug: "", tail: "", findings: [], references: [], wikilinks: [], links: [], status: "", day: .None, deadlines: [] }
+        let p = Page { path: "", is_nearby: false, slug: "", tail: "", findings: [], references: [], wikilinks: [], links: [], status: "", day: .None, deadlines: [] }
         read_links(text, mut p)
         let holds = std.text.join(p.wikilinks, " ") == wikilinks && std.text.join(p.links, " ") == links
         wikid.proof.expect(holds, "$text: ${p.wikilinks} ${p.links}")
@@ -398,12 +398,15 @@ test "every way to write a link leads to the same page" {
     let targets: [(str, str); 14] = [
         ("../guides/a.md", "guides/a"), ("./../guides/a.md", "guides/a"), ("/guides/a.md", "guides/a"), ("wiki/guides/a.md", "guides/a"),
         ("guides/a.md", "guides/a"), ("guides/a", "guides/a"), ("./b.md", "concepts/b"), ("../guides/../guides/a.md", "guides/a"),
-        ("", ""), ("#top", ""), ("?q", ""), ("https://x.y/guides/a.md", ""), ("mailto:a@b.c", ""), ("../../README.md", "../README"),
+        ("", ""), ("#top", ""), ("?q", ""), ("https://x.y/guides/a.md", ""), ("mailto:a@b.c", ""), ("../../README.md", "README"),
     ]
     provide { std.sys.MemFs } {
         let c = wikid.repo.load()?
+        let page = Page {
+            path: "concepts/x.md", is_nearby: false, slug: "concepts/x", tail: "x", findings: [], references: [], wikilinks: [], links: [], status: "", day: .None, deadlines: [],
+        }
         for (link, slug) in targets {
-            for end in ["", "#part", "?q=1", "?q#p", "#p?q"] { assert link_slug(c, "concepts/x.md", " $link$end ") == slug }
+            for end in ["", "#part", "?q=1", "?q#p", "#p?q"] { assert link_slug(c, page, " $link$end ") == slug }
         }
     }
 }

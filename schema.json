@@ -181,6 +181,11 @@
       "additionalProperties": false,
       "properties": {
         "folder": { "$ref": "#/definitions/path", "description": "Folder below the root." },
+        "alsoIn": {
+          "description": "Folders outside the wiki that also hold pages of this type, from the folder of this file. * stands for the name of one folder, as in services/*/runbooks. A README.md in such a folder is no page.",
+          "type": "array",
+          "items": { "allOf": [{ "$ref": "#/definitions/path" }, { "pattern": "^(?:[^/*]+|\\*)(?:/(?:[^/*]+|\\*))*$" }] }
+        },
         "datePrefix": { "type": "boolean", "default": false, "description": "Whether file names start with YYYY-MM-DD-." },
         "fields": { "$ref": "#/definitions/fields", "description": "Fields of this type. They add to the shared fields and replace those with the same name." },
         "requiredSections": {

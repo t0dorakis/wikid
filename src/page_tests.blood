@@ -51,7 +51,7 @@ priv fn outcome(c: wikid.contract.Contract, o: Options) -> str needs { std.sys.F
 }
 
 priv fn options(kind: str, title: str) -> Options {
-    Options { kind: kind.clone(), title: title.clone(), slug: .None, status: .None, date: .None, sources: [], relations: [], fields: [], dry_run: false }
+    Options { kind: kind.clone(), title: title.clone(), slug: .None, folder: .None, status: .None, date: .None, sources: [], relations: [], fields: [], dry_run: false }
 }
 
 test "every new page passes lint and says what it was told" {

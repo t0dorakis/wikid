@@ -117,7 +117,7 @@ The commands below start with `npx @t0dorakis/wikid`. Replace that when the repo
 
 `sources` lists the pages that a page builds on, and `related` links pages without a stronger reason. Both are optional in a page, and you can remove them.
 
-All folders except `wiki.root` and `documents` count from `wiki.root`.
+All folders except `wiki.root`, `documents` and `alsoIn` count from `wiki.root`.
 
 ## 4. Fit the configuration
 
@@ -136,6 +136,7 @@ A part that you leave out is off. [schema.json](https://raw.githubusercontent.co
 | Use another field for the sentence in `find`, or show fewer pages | `"find": { "sentence": "summary", "limit": 15 }` |
 | Demand sections | `"requiredSections": ["Context", "Decision"]` in the page type |
 | Write your own first text | `"template": "# {{title}}\n\n..."` in the page type |
+| Keep pages next to the code as well | `"alsoIn": ["services/*/runbooks"]` in the page type, see [below](#pages-next-to-the-code) |
 | Work without an index or schema page | Remove `index` or `schema` from `wiki` |
 | Keep pages in folders without a type | `"lint": { "unmappedFolders": "off" }` |
 | Get a warning about pages without links | `"lint": { "unconnectedPages": { "warnAfterDays": 30 } }` |
@@ -144,6 +145,24 @@ A part that you leave out is off. [schema.json](https://raw.githubusercontent.co
 Every other check in `lint` can be `"off"`, `"warn"` or `"error"`.
 
 Fields have the types `string`, `boolean`, `number`, `date`, `list` and `pages`. `pages` is a list of pages in the wiki, and `lint` checks that they exist.
+
+### Pages next to the code
+
+In a repository with several services or packages, some pages matter to only one of them. Leave such a page with its service, and let `alsoIn` name the folders:
+
+```json
+"runbook": {
+  "folder": "runbooks",
+  "alsoIn": ["services/*/runbooks"]
+}
+```
+
+- `*` stands for the name of one folder. The paths count from the root of the repository, and a folder that doesn't exist yet is fine.
+- `find`, `catalog`, `read` and `lint` treat these pages like the ones in the wiki. One search covers everything.
+- `wikid new --type runbook --in services/pay/runbooks --title "..."` creates a page there. Without `--in`, the page goes into the wiki.
+- A page belongs to the smallest part of the repository that it is true for. A runbook for one service stays with that service. A decision that affects several services belongs in the wiki.
+- Other pages name such a page by its whole path without `.md`, as in `services/pay/runbooks/refund-fails`. Two services can use the same file name.
+- A `README.md` in such a folder is no page. Folders below it need their own entry, such as `"docs/runbooks/*"`.
 
 ### More page types
 
@@ -219,7 +238,8 @@ Old pages often use many words for one thing, because many people and agents wro
 
 ### Move the pages
 
-- Keep pages directly in the folder of their type. `lint` reports pages in folders below it. Turn `plans/checkout/step-1.md` into `plans/checkout-step-1.md`, and link the parts with `related`.
+- Leave pages that sit next to their code where they are, and name their folders in [`alsoIn`](#pages-next-to-the-code).
+- Keep the other pages directly in the folder of their type. `lint` reports pages in folders below it. Turn `plans/checkout/step-1.md` into `plans/checkout-step-1.md`, and link the parts with `related`.
 - Give every page a file name that no other page has. Two pages called `root.md` or `README.md` can't be told apart.
 - Move pictures, scripts and other files along, and correct the links to everything that moved, also in code and configuration.
 - Write a script for more than a few pages. Count pages and other files before and after, and compare the texts, so that nothing gets lost.

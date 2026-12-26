@@ -1,0 +1,199 @@
+/// Proofs about pages that stay outside the wiki, next to the code they are about.
+namespace wikid.nearby
+
+/// The usual repository, whose guides also stay with each service and in `docs/guides`.
+priv fn start() -> wikid.contract.Contract needs { std.sys.Fs } fails { std.sys.IoError, wikid.Failure } {
+    wikid.repo.put("w.json", wikid.repo.config().replace("\"guide\": { ", "\"guide\": { \"alsoIn\": [\"services/*/guides\", \"docs/guides\", \"services/*/parts/*/guides\"], "))?
+    wikid.contract.load(.Some("/repo/w.json"))?
+}
+
+/// The structural files that `lint` asks for.
+priv fn furnish() needs { std.sys.Fs } fails { std.sys.IoError, wikid.Failure } {
+    wikid.repo.put("PRODUCT.md", "# Product\n")?
+    wikid.repo.put("wiki/SCHEMA.md", "# Schema\n")?
+    wikid.repo.put("wiki/index.md", start()?.render_index("index.md", "Map"))?
+}
+
+priv fn report(c: wikid.contract.Contract) -> str needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let out = ""
+    for f in wikid.lint.run(c).findings { out.push("${if f.is_error { "E" } else { "W" }} ${f.at}: ${f.message}\n") }
+    out
+}
+
+/// A file, and whether it is a page.
+const FILES: [(str, bool); 15] = [
+    ("docs/guides/a.md", true),
+    ("docs/other/a.md", false),
+    ("guides/a.md", false),
+    ("services/.hidden/guides/a.md", false),
+    ("services/app/guides/.hidden.md", false),
+    ("services/app/guides/README.md", false),
+    ("services/app/guides/a.md", true),
+    ("services/app/guides/a.txt", false),
+    ("services/app/guides/deep/a.md", false),
+    ("services/app/src/a.md", false),
+    ("services/guides/a.md", false),
+    ("services/pay/guides/a.md", true),
+    ("services/pay/guides/b.md", true),
+    ("services/pay/parts/card/guides/a.md", true),
+    ("wiki/guides/a.md", true),
+]
+
+test "every pair of files gives exactly the pages in it" {
+    for picks in wikid.proof.every([15, 15]) {
+        if picks[0] > picks[1] { continue }
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let want = ""
+            for i in 0..15 {
+                if i != picks[0] && i != picks[1] { continue }
+                wikid.repo.put(FILES[i].0, wikid.repo.page("guide", "T"))?
+                let slug = FILES[i].0.replace("wiki/", "").replace(".md", "")
+                if FILES[i].1 { want.push("${FILES[i].0} guide $slug\n") }
+            }
+            let c = start()?
+            let got = ""
+            for it in wikid.corpus.load(c, .None).items { if it.page is .Some(page) { got.push("${it.path} ${it.kind} ${page.slug}\n") } }
+            wikid.proof.check(got == want, picks)
+        }
+    }
+}
+
+test "read opens a page outside the wiki and nothing beside it" {
+    provide { std.sys.MemFs } {
+        for f in FILES { wikid.repo.put(f.0, "text")? }
+        let c = start()?
+        for f in FILES {
+            let is_open = try {
+                let _ = wikid.read.run(c, f.0, 0, 10)?
+                true
+            } catch { wikid.Failure { .. } => false }
+            // Every text in the wiki is open, and so is a README that explains a folder.
+            assert is_open == (f.1 || f.0 == "services/app/guides/README.md" || f.0 == "services/app/guides/.hidden.md")
+        }
+    }
+}
+
+test "a pattern fits a folder when every name fits" {
+    let names: [str; 4] = ["a", "b", "*", ".a"]
+    wikid.proof.combinations([4, 4, 4, 4, 2, 2]) { picks =>
+        let pattern = std.text.join([names[picks[0]].clone(), names[picks[1]].clone()][..picks[4] + 1].to_vec(), "/")
+        let folder = std.text.join([names[picks[2]].clone(), names[picks[3]].clone()][..picks[5] + 1].to_vec(), "/")
+        let want = picks[4] == picks[5]
+        for i in 0..std.num.min(picks[4], picks[5]) + 1 {
+            if picks[i] == picks[i + 2] { continue }
+            if picks[i] != 2 || picks[i + 2] == 3 { want = false }
+        }
+        wikid.contract.fits_pattern(pattern, folder) == want
+    }.check()
+}
+
+test "a page outside the wiki obeys the rules of its type" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        furnish()?
+        let page = wikid.repo.page("guide", "T")
+        // The same name in two services and in the wiki is fine.
+        wikid.repo.put("services/app/guides/a.md", page)?
+        wikid.repo.put("services/pay/guides/a.md", page)?
+        wikid.repo.put("wiki/guides/a.md", page)?
+        assert report(start()?) == ""
+        wikid.repo.put("services/pay/guides/b.md", page.replace("status: active\n", ""))?
+        wikid.repo.put("services/pay/guides/c.md", page.replace("type: guide", "type: concept"))?
+        wikid.repo.put("services/pay/guides/d.md", "# D\n")?
+        assert report(start()?) == "E services/pay/guides/b.md: frontmatter missing required field: status\nE services/pay/guides/c.md: type mismatch: folder=services/pay/guides expects type=guide, got type=concept\nE services/pay/guides/d.md: missing frontmatter\n"
+    }
+}
+
+/// Links between a page in the wiki and one outside it, and whether they connect the two.
+const LINKS: [(str, str, bool); 10] = [
+    ("", "[x](../../services/app/guides/b.md)", true),
+    ("", "[x](../../../services/app/guides/b.md)", false),
+    ("", "[x](../other/app/guides/b.md)", false),
+    ("", "[[services/app/guides/b]]", true),
+    ("", "[[b]]", true),
+    ("[x](../../../wiki/guides/a.md)", "", true),
+    ("[x](../../wiki/guides/a.md)", "", false),
+    ("[x](wiki/guides/a.md)", "", true),
+    ("[x](a.md)", "", false),
+    ("[[guides/a]]", "", true),
+]
+
+test "links lead into the wiki and out of it" {
+    for (outside, inside, connects) in LINKS {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+            furnish()?
+            let old = wikid.repo.page("guide", "T").replace("2026-01-0", "1969-01-0")
+            wikid.repo.put("services/app/guides/b.md", "$old\n$outside\n")?
+            wikid.repo.put("wiki/guides/a.md", "$old\n$inside\n")?
+            let c = start()?
+            c.checks.warn_after = .Some(1)
+            c.checks.broken_wikilinks = .Off
+            assert report(c).is_empty() == connects
+        }
+    }
+}
+
+test "new writes into every folder that fits and into no other" {
+    let folders: [(str, str); 8] = [
+        ("services/pay/guides", "services/pay/guides/t.md"), ("services/new/guides/", "services/new/guides/t.md"), ("docs/guides", "docs/guides/t.md"),
+        ("services/pay", ""), ("services/pay/guides/deep", ""), ("services/../guides", ""), ("services/.git/guides", ""), ("wiki/guides", ""),
+    ]
+    for (folder, want) in folders {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+            furnish()?
+            let o = wikid.page.Options {
+                kind: "guide", title: "T", slug: .None, folder: .Some(folder.clone()), status: .None, date: .None, sources: [], relations: [], fields: [], dry_run: false,
+            }
+            let c = start()?
+            let got = try {
+                let v = wikid.page.create(c, o)?
+                assert "${wikid.chronology.text_at(v, "slug")}.md" == wikid.chronology.text_at(v, "path")
+                wikid.chronology.text_at(v, "path")
+            } catch {
+                wikid.Failure { exit, .. } => {
+                    assert exit == wikid.EXIT_USAGE
+                    ""
+                },
+            }
+            assert got == want
+            assert report(start()?) == ""
+            assert wikid.corpus.load(start()?, .None).items.len() == if want == "" { 2 } else { 3 }
+        }
+    }
+}
+
+test "folders outside the wiki can't meet the wiki or each other" {
+    for (patterns, holds) in [
+        ("\"docs/*\"", true), ("\"*/guides\"", false), ("\"wiki/guides\"", false), ("\"docs\", \"docs/guides\"", true), ("\"docs\", \"docs/*\"", true), ("\"docs/guides\", \"docs/*\"", false), ("\"none/*/guides\", \"none\"", true),
+    ] {
+        provide { std.sys.MemFs } {
+            wikid.repo.put("wiki/guides/a.md", "")?
+            wikid.repo.put("docs/guides/a.md", "")?
+            wikid.repo.put("docs/file.md", "")?
+            wikid.repo.put("w.json", wikid.repo.config().replace("\"guide\": { ", "\"guide\": { \"alsoIn\": [$patterns], "))?
+            let is_loaded = try {
+                let _ = wikid.contract.load(.Some("/repo/w.json"))?
+                true
+            } catch { wikid.Failure { exit, .. } => { assert exit == wikid.EXIT_USAGE; false } }
+            assert is_loaded == holds
+        }
+    }
+}
+
+test "new follows a link only while it stays in the repository" {
+    for (target, want) in [("/repo/lib", "services/pay/guides/t.md"), ("/outside", "services/pay/guides leads out of the repository")] {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+            wikid.repo.put("lib/guides/a.md", "")?
+            std.sys.Fs.make_dir_all("/outside/guides")?
+            std.sys.Fs.make_dir_all("/repo/services")?
+            std.sys.Fs.symlink(target, "/repo/services/pay")?
+            let c = start()?
+            let o = wikid.page.Options {
+                kind: "guide", title: "T", slug: .None, folder: .Some("services/pay/guides"), status: .None, date: .None, sources: [], relations: [], fields: [], dry_run: true,
+            }
+            let got = try {
+                wikid.chronology.text_at(wikid.page.create(c, o)?, "path")
+            } catch { wikid.Failure { message, .. } => message }
+            assert got == want
+        }
+    }
+}

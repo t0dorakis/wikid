@@ -73,7 +73,7 @@ test "the index links every folder from where it stands" {
 }
 
 /// One change to the configuration that breaks it, and what the message has to say.
-const MISTAKES: [(str, str, str); 54] = [
+const MISTAKES: [(str, str, str); 58] = [
     ("\"version\": 1", "\"version\": 2", "version: must be 1"),
     ("\"root\": \"wiki\"", "\"root\": \"wiki\", \"extra\": 1", "wiki: unknown field \"extra\""),
     ("\"schema\": \"SCHEMA.md\"", "\"schema\": \"../SCHEMA.md\"", "wiki.schema: must be a safe relative POSIX path"),
@@ -128,6 +128,10 @@ const MISTAKES: [(str, str, str); 54] = [
     ("\"orient\": {", "\"find\": { \"limit\": 51 }, \"orient\": {", "find.limit: must be a whole number from 1 to 50"),
     ("\"orient\": {", "\"find\": { \"sentence\": \"\" }, \"orient\": {", "find.sentence: must be a non-empty string"),
     ("\"orient\": {", "\"find\": { \"excerpts\": true }, \"orient\": {", "find: unknown field \"excerpts\""),
+    ("\"guide\": { ", "\"guide\": { \"alsoIn\": \"docs\", ", "pageTypes.guide.alsoIn: must be a list"),
+    ("\"guide\": { ", "\"guide\": { \"alsoIn\": [\"docs\", \"../docs\"], ", "pageTypes.guide.alsoIn.1: must be a safe relative POSIX path"),
+    ("\"guide\": { ", "\"guide\": { \"alsoIn\": [7], ", "pageTypes.guide.alsoIn.0: must be a safe relative POSIX path"),
+    ("\"guide\": { ", "\"guide\": { \"alsoIn\": [\"pay*/docs\"], ", "pageTypes.guide.alsoIn.0: * must stand for a whole folder name"),
 ]
 
 /// Why the configuration `text` is refused, or nothing.
@@ -139,7 +143,7 @@ priv fn refusal(text: str) -> str needs { std.sys.Fs } {
 }
 
 test "every mistake in the configuration is named, alone and next to every other" {
-    for picks in wikid.proof.every([54, 54]) {
+    for picks in wikid.proof.every([58, 58]) {
         if picks[0] > picks[1] { continue }
         let (first, second) = (MISTAKES[picks[0]], MISTAKES[picks[1]])
         let text = wikid.repo.config().replace(first.0, first.1)

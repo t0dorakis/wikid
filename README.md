@@ -70,6 +70,7 @@ You can add specs, plans, research or any other type. The guide has [examples to
   "pageTypes": {
     "runbook": {
       "folder": "runbooks",
+      "alsoIn": ["services/*/runbooks"],            // pages that stay next to the code
       "fields": { "reviewed": { "type": "date", "required": true } }, // only for runbooks
       "requiredSections": ["Symptom", "Confirm", "Diagnosis", "Fix", "Verify"]
     }
@@ -88,7 +89,7 @@ You can add specs, plans, research or any other type. The guide has [examples to
 | `documents` | Which files outside the wiki count as knowledge |
 | `fields` | Which header fields exist, their type, their allowed values, their default, their greatest length, and whether they are required |
 | `relations` | Which typed links a page can declare |
-| `pageTypes` | Which kinds of pages exist, with their folder, their own fields, required sections and a template |
+| `pageTypes` | Which kinds of pages exist, with their folder, more folders next to the code, their own fields, required sections and a template |
 | `log` | Whether there is an event log, and where |
 | `artifacts` | Whether search covers working material and HTML pages |
 | `find` | Which header field holds the sentence, and how many pages a search shows |
@@ -107,6 +108,7 @@ You can add specs, plans, research or any other type. The guide has [examples to
 | `wikid catalog --type decision` | Lists pages by type, status, source or relation |
 | `wikid lint` | Checks pages, links, the event log and the index |
 | `wikid new --type runbook --title "Deploy fails" --set description="..."` | Creates a page that passes `lint` |
+| `wikid new --type runbook --in services/pay/runbooks --title "..."` | Creates it next to the code instead of in the wiki |
 | `wikid log new --kind research --summary "Tested X"` | Records an event |
 | `wikid log list` | Lists events, newest first |
 | `wikid init` | Starts a wiki, or adds its missing files |

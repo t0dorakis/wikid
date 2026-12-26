@@ -129,8 +129,10 @@ priv fn scan_item(it: Item, search: Option<Search>, mut seen: wikid.words.WordSe
 
 /// One folder to list on its own.
 priv enum Listing {
-    /// The page type with this number.
+    /// The page type with this number, in its folder of the wiki.
     Pages { index: u64 }
+    /// The same type in one of its folders outside the wiki.
+    Nearby { index: u64, place: u64 }
     /// A folder of artifacts, with everything below it.
     Tree { dir: str, role: Role }
 }
@@ -147,6 +149,7 @@ priv fn plan(c: wikid.contract.Contract) -> Vec<Job> needs { std.sys.Fs, std.tas
     for i in 0..c.page_types.len() {
         let folder: str = c.page_types[i].folder
         if !folder.starts_with(".") && !folder.contains("/.") { listings.push(.Pages { index: i }) }
+        for j in 0..c.page_types[i].nearby.len() { listings.push(.Nearby { index: i, place: j }) }
     }
     // Every thread is a listing of its own, so that they spread over the cores.
     if c.threads is .Some(place) {
@@ -189,12 +192,34 @@ priv fn list(c: wikid.contract.Contract, l: Listing) -> Vec<Job> needs { std.sys
                 })
             }
         },
+        .Nearby { index, place } => {
+            let t: view wikid.contract.PageType = c.page_types[index]
+            for path in move nearby_pages(c, t.nearby[place]) {
+                out.push(Job {
+                    absolute: std.path.join(c.root, path),
+                    role: .Governed,
+                    kind: t.name.clone(),
+                    slug: path[..path.len() - 3].clone(),
+                    collection: .None,
+                    path,
+                })
+            }
+        },
         .Tree { dir, role } => {
             let base = threads_root(c)
             let walk = artifact_walk(c, if role is .Thread { base } else { dir.clone() })
             walk.enter(dir)
             push_artifacts(c, walk, role, mut out)
         },
+    }
+    out
+}
+
+/// The pages directly in a folder outside the wiki, from the repository root. A README there explains the folder.
+pub fn nearby_pages(c: wikid.contract.Contract, place: wikid.contract.Place) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for name in wikid.files.names(c.root, place.absolute) {
+        if is_page_name(name) && std.text.ascii_lower_str(name) != "readme.md" { out.push("${place.path}/$name") }
     }
     out
 }

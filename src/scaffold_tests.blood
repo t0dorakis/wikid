@@ -82,7 +82,7 @@ test "a wiki from the starter configuration takes a page of every type" {
         for t in c.page_types {
             names.push(t.name.clone())
             let _ = wikid.page.create(c, wikid.page.Options {
-                kind: t.name.clone(), title: "My ${t.name}", slug: .None, status: .None, date: .None, sources: [], relations: [],
+                kind: t.name.clone(), title: "My ${t.name}", slug: .None, folder: .None, status: .None, date: .None, sources: [], relations: [],
                 fields: ["description=One sentence."], dry_run: false,
             })?
             assert (wikid.files.read("/repo/wiki/SCHEMA.md") ?? "").contains("## ${t.name}\n")
