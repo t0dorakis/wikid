@@ -6,6 +6,8 @@ pub struct Options {
     pub kind: str
     pub title: str
     pub slug: Option<str>
+    /// A folder outside the wiki that the page type allows.
+    pub folder: Option<str>
     pub status: Option<str>
     pub date: Option<str>
     pub sources: Vec<str>
@@ -68,7 +70,14 @@ pub fn create(c: wikid.contract.Contract, o: Options) -> std.json.Value
     let relations = parse_relations(c.relations, o.relations)?
     let tail = slugify(o.slug.clone() ?? title.clone())
     if t.date_prefix && !tail.starts_with("$date-") { tail = "$date-$tail" }
-    let absolute = "${t.absolute}/$tail.md"
+    let (absolute, slug) = match o.folder {
+        .Some(given) => {
+            let folder = std.text.trim_matches(given, "/")
+            check_folder(c, t, folder)?
+            ("${std.path.join(c.root, folder)}/$tail.md", "$folder/$tail")
+        },
+        .None => ("${t.absolute}/$tail.md", "${t.folder}/$tail"),
+    }
     let path = c.relative(absolute)
     let content = render(c, t, title, date, relations, collect(t, o)?)?
 
@@ -77,10 +86,24 @@ pub fn create(c: wikid.contract.Contract, o: Options) -> std.json.Value
     let out = wikid.output.object()
     out.push("dryRun", .Bool(o.dry_run))
     out.push("path", .Str(path))
-    out.push("slug", .Str("${t.folder}/$tail"))
+    out.push("slug", .Str(slug))
     out.push("written", .Bool(!o.dry_run))
     if o.dry_run { out.push("content", .Str(content)) }
     out.finish()
+}
+
+/// Refuses a folder that `t` doesn't allow, or that a link leads out of the repository.
+priv fn check_folder(c: wikid.contract.Contract, t: wikid.contract.PageType, folder: str) needs { std.sys.Fs } fails { wikid.Failure } {
+    let fits = false
+    for pattern in t.also_in { if wikid.contract.fits_pattern(pattern, folder) { fits = true } }
+    if !fits || !wikid.contract.is_safe_path(folder) {
+        let allowed = if t.also_in.is_empty() { "none, so leave --in out" } else { std.text.join(t.also_in, ", ") }
+        fail wikid.Failure.usage("a ${t.name} can't be in \"$folder\" (folders outside the wiki: $allowed)")
+    }
+    // The folder may be new, so its nearest parent that exists decides.
+    let at = std.path.join(c.root, folder)
+    while !wikid.files.exists(at) { at = std.path.parent(at) ?? "/" }
+    if wikid.contract.contained(c.root, at).is_none() { fail wikid.Failure.usage("$folder leads out of the repository") }
 }
 
 priv fn parse_relations(kinds: Vec<str>, given: Vec<str>) -> Vec<Vec<str>> fails { wikid.Failure } {

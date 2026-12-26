@@ -70,6 +70,8 @@ priv enum Command {
         title: str
         @cli.Command(help: "File name without date and extension (default: from the title)")
         slug: Option<str>
+        @cli.Command(long: "in", value_name: "FOLDER", help: "Folder outside the wiki, such as services/pay/runbooks (default: the wiki)")
+        folder: Option<str>
         @cli.Command(help: "Status of the page (default: from the configuration)")
         status: Option<str>
         @cli.Command(value_name: "YYYY-MM-DD", help: "Date of the page (default: today, UTC)")
@@ -200,9 +202,9 @@ priv fn run(move a: Args) -> std.json.Value
             if report.errors() > 0 { fail Failure.lint(report.to_text()) }
             report.to_value()
         },
-        .New { kind, title, slug, status, date, source, relation, set, dry_run } => {
+        .New { kind, title, slug, folder, status, date, source, relation, set, dry_run } => {
             wikid.page.create(c, wikid.page.Options {
-                kind, title, slug, status, date, sources: source, relations: relation, fields: set, dry_run,
+                kind, title, slug, folder, status, date, sources: source, relations: relation, fields: set, dry_run,
             })?
         },
         .Log { command: .New { kind, summary, file, issue } } => {
