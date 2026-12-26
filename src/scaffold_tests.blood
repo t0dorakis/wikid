@@ -86,7 +86,6 @@ test "a wiki from the starter configuration takes a page of every type" {
                 fields: ["description=One sentence."], dry_run: false,
             })?
             assert (wikid.files.read("/repo/wiki/SCHEMA.md") ?? "").contains("## ${t.name}\n")
-            // Every type knows that a newer page can replace one.
             let status = ""
             for f in t.fields { if f.name == "status" { status = std.text.join(f.values, " ") } }
             assert status.contains("superseded")
@@ -108,7 +107,6 @@ test "init writes no index and no schema page that nobody configured" {
 }
 
 test "init adds exactly what is missing and changes nothing else" {
-    // For each part of the wiki: whether it exists already, with a text of its own.
     let parts: [str; 5] = ["wiki/index.md", "wiki/SCHEMA.md", "wiki/concepts/a.md", "wiki/log/a.jsonl", ".gitattributes"]
     let rest: [str; 6] = ["decisions", "guides", "log", "research", "threads", "visualizations"]
     let rule = "wiki/log/**.jsonl linguist-generated=true"

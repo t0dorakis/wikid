@@ -55,7 +55,7 @@ pub fn create(c: wikid.contract.Contract, e: Event) -> std.json.Value
 
 priv struct Listed { key: str, date: str, kind: str, summary: str, path: str }
 
-/// The events in one file.
+/// The events in one file. An earlier line sorts as the newer one.
 priv fn read_events(c: wikid.contract.Contract, file: str) -> Vec<Listed> needs { std.sys.Fs } {
     let found: Vec<Listed> = []
     if !file.ends_with(".jsonl") { return found }
@@ -70,7 +70,6 @@ priv fn read_events(c: wikid.contract.Contract, file: str) -> Vec<Listed> needs 
         let kind = text_at(event, "kind")
         let summary = text_at(event, "summary")
         if timestamp.is_empty() || kind.is_empty() || summary.is_empty() { continue }
-        // Within one file, an earlier line sorts as the newer one.
         let key = "$timestamp-${1_000_000 - line_no} $path"
         let date: str = timestamp[..wikid.unicode.unit_offset(timestamp, 10)].clone()
         found.push(Listed { key, date, kind, summary, path: path.clone() })

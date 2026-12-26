@@ -28,11 +28,9 @@ const ACTIONS: u64 = 8
 /// Runs one action against the program and the model, and compares every answer.
 priv fn step(mut m: Model, action: u64) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks, std.sys.Clock.TestControl } {
     std.sys.Clock.Test.advance(std.time.seconds(1))
-    // Every command but `init` works without a wiki, because the configuration names all folders.
     match action {
         0 => {
             let (_, code) = ask(["init"])
-            // It adds what is missing, and the pages of a wiki that never started aren't the whole of it.
             let want: u8 = if m.is_started { 73 } else { 0 }
             m.is_started = true
             code == want
@@ -98,7 +96,6 @@ test "every wrong command line is a usage error in the wanted format" {
                 let args: Vec<str> = []
                 for a in "$format ${lines[i]}".split(" ") { if a != "" { args.push(a.clone()) } }
                 let (text, code) = answer(args)
-                // After `--`, a flag is a word to search for.
                 if lines[i] == "find -- --config" {
                     assert code == 0 && text.contains("--config")
                     continue

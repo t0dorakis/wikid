@@ -96,7 +96,6 @@ test "a page is described by its header first and its text second" {
         provide { std.sys.MemFs, std.tasks.PoolTasks } {
             wikid.repo.put("wiki/concepts/file-name.md", "---\n$header---\n$body")?
             let items = load(wikid.repo.load()?, .None).items
-            // A page without a type belongs to its folder. One that claims another type belongs nowhere.
             if picks[0] == 1 {
                 wikid.proof.check(items.is_empty(), picks)
                 continue
@@ -200,7 +199,6 @@ test "a stated date beats Git, and Git beats no date" {
         if ext == 1 { text = "{$text}" }
         let path = "wiki/threads/${names[ext]}"
         let history: str = ["", "WIKID-DATE:2026-05-05\n\nwiki/threads/other.txt\n$path\n\nWIKID-DATE:2020-01-01\n\n$path\n", "WIKID-DATE:2026-05-05\n\nwiki/threads/other.txt\n"][picks[2]].clone()
-        // Markdown knows `updated` and `created`; data files know `date` too; the rest states nothing.
         let states = ext < 4 && !with.is_empty() && !(ext == 0 && with == "date")
         let want = if states {
             some_if(true, if with.contains("updated") { "2026-02-02" } else { "2026-01-01" })
@@ -219,7 +217,6 @@ test "a stated date beats Git, and Git beats no date" {
 }
 
 test "a binary file is described only by its own neighbours" {
-    // Each file next to `t/chart.png`, and whether it says something about it.
     let near: [(str, str, bool); 9] = [
         ("t/chart.html", "<p>", false), ("t/chart.md", "---\nupdated: 2026-03-03\n---\nby name\n", true), ("t/chart.png.md", "---\nupdated: 2026-05-05\n---\nby full name", true),
         ("t/chartx.md", "other name", false), ("t/deep/chart.md", "other folder", false), ("t/manifest.json", "{\n\"file\": \"other.png\"\n}", false),
@@ -240,7 +237,6 @@ test "a binary file is described only by its own neighbours" {
                     body.push(bodies[marks[i]].clone())
                 }
             }
-            // The first file of the same name decides, then the manifest.
             let date = if picks[1] == 1 {
                 some_if(true, "2026-03-03")
             } else if picks[2] == 1 {

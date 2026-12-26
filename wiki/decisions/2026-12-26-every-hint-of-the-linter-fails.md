@@ -1,7 +1,7 @@
 ---
 title: "Every hint of the linter fails"
 type: decision
-description: "tools/strict-lint.mjs turns Blood's hints, dead code and a complexity above 20 into errors, because blood lint alone fails only on warnings."
+description: "tools/strict-lint.mjs turns Blood's hints, dead code, plain comments and a complexity above 20 into errors, because blood lint alone fails only on warnings."
 created: 2026-12-26
 updated: 2026-12-26
 status: accepted
@@ -24,8 +24,11 @@ Agents write most of this code. A hint that doesn't fail is a hint that nobody r
 - code without a caller, and code that only tests use
 - a function with a complexity above 20
 - an exception in `blood-lint.json`
+- a plain `//` comment in `src`
 
-Advice about the libraries in `.blood/pkgs` doesn't count, because we can't repair it here.
+We keep `///` above a declaration. `blood map --docs` lists it beside the signature, so an agent learns what a function does without opening the file. The help texts of the commands come from it too. Blood refuses `///` inside a function. The one plain comment left is `x-release-please-version`, because the release needs it.
+
+Advice about the libraries doesn't count, because we can't repair it here.
 
 ## Consequences
 

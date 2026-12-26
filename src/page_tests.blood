@@ -3,7 +3,6 @@ namespace wikid.page
 
 test "a slug spells the letters and joins the words" {
     let symbols: [str; 11] = ["a", "Z", "9", "Ä", "ß", "é", "-", " ", "!", "\u{301}", "日"]
-    // Nothing for a combining accent, a hyphen for everything that isn't a letter.
     let spelled: [str; 11] = ["a", "z", "9", "ae", "ss", "e", "-", "-", "-", "", "-"]
     wikid.proof.lists(11, 3) { picks =>
         let words: Vec<str> = []

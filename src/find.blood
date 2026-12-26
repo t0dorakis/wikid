@@ -89,7 +89,7 @@ pub fn check_known(name: str, value: str, known: Vec<str>) fails { wikid.Failure
     fail wikid.Failure.usage("Unknown $name \"$value\". Valid values: $list")
 }
 
-/// The numbers of the matching items, best first.
+/// The numbers of the matching items, best first. With equal scores, the earlier path wins.
 priv fn rank(c: wikid.contract.Contract, corpus: wikid.corpus.Corpus, q: wikid.search.Query) -> Vec<u64> {
     let documents = c.document_paths()
     let boosts: Vec<f64> = []
@@ -99,7 +99,6 @@ priv fn rank(c: wikid.contract.Contract, corpus: wikid.corpus.Corpus, q: wikid.s
     let scores = wikid.search.score(q, corpus.scans, boosts)
     let order: Vec<u64> = []
     for i in 0..scores.len() { if scores[i] > 0.0 { order.push(i) } }
-    // Items are sorted by path, so a lower number is also the earlier path.
     order.sort_by { a, b =>
         let (first, second) = (corpus.scans[a].exact == 2, corpus.scans[b].exact == 2)
         if first != second {

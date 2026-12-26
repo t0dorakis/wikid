@@ -134,7 +134,7 @@ pub fn main() -> u8 {
     }
 }
 
-/// The complete output and the exit code for one command line.
+/// The complete output and the exit code for one command line. The guide is Markdown, so it stays plain.
 priv fn answer(args: Vec<str>) -> (str, u8)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
     let format: wikid.output.Format = .Yaml
@@ -147,7 +147,6 @@ priv fn answer(args: Vec<str>) -> (str, u8)
             },
         }
         format = if a.json { .Json } else { a.format }
-        // The guide is Markdown, so it needs no YAML around it.
         if a.command is .Guide { topic } && format == .Yaml { return (guide_text(topic), 0) }
         (wikid.output.render(run(a)?, format), 0)
     } catch {

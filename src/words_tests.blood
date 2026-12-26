@@ -24,7 +24,6 @@ priv fn plain_words(picks: [u64]) -> (Vec<str>, Vec<str>) {
         }
     }
     if !word.is_empty() { words.push(word) }
-    // A name is letters, then one or more times an underscore and letters.
     let run: Vec<str> = [""]
     for i in 0..picks.len() + 1 {
         let symbol: str = if i < picks.len() { SYMBOLS[picks[i]].clone() } else { "-" }
@@ -95,7 +94,6 @@ test "every byte is classified the same in a block and at the end of a text" {
 test "a hash belongs to the word alone" {
     let seen: Set<u64> = Set.new()
     let words: u64 = 0
-    // Every length around the 8 and 16 byte steps, with each byte changed in turn.
     for length in 1..40 {
         for changed in 0..length + 1 {
             let word: Vec<u8> = []
@@ -115,7 +113,6 @@ test "a hash belongs to the word alone" {
 }
 
 test "the set counts like a plain set" {
-    // Three hashes that want the last slot, one that wants the first, and a clear.
     let hashes: [u64; 4] = [0xffff_ffff_0010_0000, 0xffff_ffff_0020_0000, 0xffff_ffff_0030_0000, 0x0000_0000_0010_0000]
     wikid.proof.lists(5, 7) { picks =>
         let set = WordSet.new()
@@ -145,7 +142,6 @@ test "the set keeps its words while it grows and forgets them when cleared" {
         set.clear()
         assert set.count == 0
     }
-    // The round number starts over after about a million texts, with an empty set.
     let late = WordSet.new()
     assert late.insert(7)
     late.clear()

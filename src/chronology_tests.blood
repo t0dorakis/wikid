@@ -15,7 +15,6 @@ test "an event is stored word for word and passes lint" {
     for picks in wikid.proof.every([5, 6, 2]) {
         provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.PoolTasks } {
             let c = wikid.repo.load()?
-            // 1970-01-02T01:02:03.004 and half a millisecond, less what the clock already shows.
             std.sys.Clock.Test.advance(std.time.Duration { ns: 90_123_004_500_000 - std.sys.Clock.wall().ns })
             let e = event("research", " Größe \"geprüft\" ")
             e.files.push(changes[picks[0]].0.clone())
@@ -31,7 +30,6 @@ test "an event is stored word for word and passes lint" {
             let issue = if picks[2] == 1 { "\"issue\":\"o/r#1\"," } else { "" }
             let want = "{\"@context\":\"https://schema.org\",\"@type\":\"Action\",\"id\":\"$id\",\"timestamp\":\"1970-01-02T01:02:03.004Z\",\"kind\":\"research\",\"summary\":\"Größe \\\"geprüft\\\"\",$issue\"files\":[$files]}\n"
             wikid.proof.check(wikid.files.read("/repo/wiki/log/$id.jsonl") == .Some(want), picks)
-            // The same moment and words never write over the first event.
             assert refusal(c, e) == "wiki/log/$id.jsonl already exists"
             assert !wikid.lint.run(c).to_text().contains(" log/")
         }
@@ -70,7 +68,6 @@ test "wrong events and a log that is off are refused" {
 }
 
 test "the list shows the newest complete events first" {
-    // Two lines in one file and one in another: a day, or a line that isn't a complete event.
     let broken: [str; 4] = ["", "{", "{\"timestamp\":\"2026-01-09\",\"kind\":\"k\"}", "{\"timestamp\":\"\",\"kind\":\"k\",\"summary\":\"s\"}"]
     for picks in wikid.proof.every([7, 7, 7, 5]) {
         provide { std.sys.MemFs, std.tasks.PoolTasks } {
@@ -85,7 +82,6 @@ test "the list shows the newest complete events first" {
             wikid.repo.put("wiki/log/deep/d.jsonl", "{\"timestamp\":\"2026-01-09\",\"kind\":\"k\",\"summary\":\"no\"}")?
             wikid.repo.put("secret.jsonl", "{\"timestamp\":\"2026-01-09\",\"kind\":\"k\",\"summary\":\"no\"}")?
             std.sys.Fs.symlink("/repo/secret.jsonl", "/repo/wiki/log/e.jsonl")?
-            // Newest first. At the same time, the earlier line wins, then the later path. Empty lines don't count.
             let want: Vec<str> = []
             let order: [u64; 3] = if picks[0] == 0 { [0, 1, 2] } else { [0, 2, 1] }
             for day in [6u64, 5, 4] {

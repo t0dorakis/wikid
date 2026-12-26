@@ -137,7 +137,7 @@ priv enum Listing {
     Tree { dir: str, role: Role }
 }
 
-/// Lists every file to read, sorted by path.
+/// Lists every file to read, sorted by path. Each thread is a listing of its own, so that they spread over the cores.
 priv fn plan(c: wikid.contract.Contract) -> Vec<Job> needs { std.sys.Fs, std.tasks.Tasks } {
     let out: Vec<Job> = []
     for path in move c.document_paths() {
@@ -151,7 +151,6 @@ priv fn plan(c: wikid.contract.Contract) -> Vec<Job> needs { std.sys.Fs, std.tas
         if !folder.starts_with(".") && !folder.contains("/.") { listings.push(.Pages { index: i }) }
         for j in 0..c.page_types[i].nearby.len() { listings.push(.Nearby { index: i, place: j }) }
     }
-    // Every thread is a listing of its own, so that they spread over the cores.
     if c.threads is .Some(place) {
         let threads = artifact_walk(c, place.absolute)
         let top = std.sys.Fs.list(place.absolute) catch { std.sys.IoError { .. } => [] }
@@ -289,6 +288,7 @@ priv fn blank(job: Job) -> Item {
     }
 }
 
+/// Reads one file. A page that claims another type than the one of its folder belongs nowhere.
 priv fn read_item(job: Job, c: wikid.contract.Contract) -> Option<Item> needs { std.sys.Fs } {
     let it = blank(job)
     match job.role {
@@ -322,7 +322,6 @@ priv fn read_item(job: Job, c: wikid.contract.Contract) -> Option<Item> needs { 
         wikid.frontmatter.parse("")
     }
     if is_page {
-        // The folder decides the type. A page that claims another one belongs nowhere.
         if metadata.text("type") is .Some(stated) { if stated != job.kind { return .None } }
         it.title = metadata.text("title") ?? wikid.frontmatter.title(body, job.slug)
         it.status = metadata.text("status")

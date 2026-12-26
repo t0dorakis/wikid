@@ -116,6 +116,7 @@ priv fn type_of(c: wikid.contract.Contract, p: Page) -> Option<view wikid.contra
     if p.is_nearby { c.type_nearby(p.path) } else { c.type_for(p.path) }
 }
 
+/// Checks one page on its own. When foreign folders are allowed, their pages only take part in links.
 priv fn read_page(c: wikid.contract.Contract, path: str, is_nearby: bool) -> Page needs { std.sys.Fs } {
     let slug: str = path[..path.len() - 3].clone()
     let p = Page {
@@ -133,7 +134,6 @@ priv fn read_page(c: wikid.contract.Contract, path: str, is_nearby: bool) -> Pag
     let parts = wikid.frontmatter.split(text)
     let body: view str = text[parts.body_from..]
     read_links(body, mut p)
-    // Without the check for foreign folders, their pages only take part in links.
     let is_foreign = expected.is_none() && c.checks.unmapped_folders is .Off
     if !parts.present {
         if !is_foreign && needs_header(c, p) { error(mut p.findings, path, "missing frontmatter") }

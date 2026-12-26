@@ -14,7 +14,6 @@ priv fn letters(picks: [u64]) -> Vec<str> {
 priv fn is_blank(letter: str) -> bool { letter == " " || letter == "\u{a0}" || letter == "\n" }
 
 test "decoding gives back every character" {
-    // Everything but the surrogates, which no text holds.
     let ranges: [(u32, u32); 2] = [(0, 0xd800), (0xe000, 0x110000)]
     for (from, to) in ranges {
         for c in from..to {
@@ -27,7 +26,6 @@ test "decoding gives back every character" {
 }
 
 test "every character class agrees with a walk through its table" {
-    // Walks the tables from the first range to the last, without the binary search.
     let separator: u64 = 0
     let word: u64 = 0
     let c: u32 = 128
@@ -56,7 +54,6 @@ const ACCENTED: [str; 19] = [
 ]
 
 test "white space is what JavaScript calls white space" {
-    // Tab, vertical tab, form feed, every space of Unicode, the byte order mark and the line breaks.
     let spaces = "\t\u{b}\u{c} \u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{202f}\u{205f}\u{3000}\u{feff}\n\r\u{2028}\u{2029}"
     let known: Set<u32> = Set.new()
     for c in spaces.chars() {
@@ -83,7 +80,6 @@ test "lengths and offsets count UTF-16 units" {
         let bytes: u64 = 0
         let holds = true
         for letter in letters(picks) {
-            // Any unit inside a character leads to the next character.
             for inside in total + 1..total + units(letter) + 1 {
                 if unit_offset(text, inside) != bytes + letter.len() { holds = false }
             }

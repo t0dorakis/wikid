@@ -100,8 +100,6 @@ test "line breaks and margins survive YAML" {
 }
 
 test "a text has quotes only when it needs them" {
-    // A bare text starts like a word and holds nothing that YAML reads as a mark. Texts of several
-    // lines are blocks, and quotes are for the rest.
     wikid.proof.lists(9, 5) { picks =>
         let s = wikid.proof.spell(["a", "7", " ", "\n", "\t", ":", "#", ".", "ä"], picks)
         let line = "$s "
@@ -123,7 +121,6 @@ test "every single character survives YAML" {
         for text in [s.clone(), "$s\nb", "${s[1..]}b"] {
             wikid.proof.expect(reads_back(.Str(text.clone())), "character $c is lost in ${std.json.encode(text)}")
         }
-        // The odd ones above here are the surrogates and the byte order mark.
         c = if c == 0x30ff { 0xfe00 } else { c + 1 }
     }
 }

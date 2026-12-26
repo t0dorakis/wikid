@@ -13,7 +13,6 @@ test "a file is mentioned only by its whole name" {
     let symbols: [str; 6] = ["a", ".", "/", " ", "\"", "ä"]
     wikid.proof.lists(6, 6) { picks =>
         let line = wikid.proof.spell(symbols, picks)
-        // Names are what is left between the characters that no name holds.
         let names = line.replace("/", " ").replace("\"", " ").replace("ä", " ").split(" ")
         mentions(line, "a.a") == names.contains("a.a") && mentions(line, "a") == names.contains("a")
             && mentions(line, "ä") == stands_alone(picks) && !mentions(line, "")
@@ -88,7 +87,6 @@ test "a manifest gives whole objects and keeps the line numbers" {
 test "a manifest may name a file from its folder, its thread or the repository" {
     let text = "head a.png\n---\nsee a.png\nsee m/a.png\nsee threads/x/m/a.png\nsee x/m/a.png\nsee b.png"
     let found = excerpt("threads/x/m/a.png", item("threads/x/m/notes-manifest.md", text, 15))
-    // The name in the last of many header lines doesn't count.
     assert excerpt("threads/x/m/a.png", item("threads/x/m/manifest.md", "\n\n\n\n\n\na.png\nb", 12)).is_none()
     assert found is .Some(s) && s.text == "\n\nsee a.png\nsee m/a.png\nsee threads/x/m/a.png\nsee x/m/a.png\n"
 }
