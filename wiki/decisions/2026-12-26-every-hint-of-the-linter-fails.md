@@ -14,7 +14,7 @@ relations:
 
 ## Context
 
-Agents write most of this code. A hint that doesn't fail is a hint that nobody reads. `blood lint` knows about 60 rules, and about half of them only give advice. It fails only on warnings.
+Agents write most of this code. A hint that doesn't fail is a hint that nobody reads. `blood lint` has more than 50 active rules, and most of them only give advice. It fails only on warnings.
 
 ## Decision
 
