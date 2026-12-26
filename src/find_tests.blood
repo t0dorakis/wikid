@@ -20,7 +20,6 @@ test "pages of results add up to the whole ranking" {
         wikid.repo.put("wiki/guides/a.md", wikid.repo.page("guide", "Other").replace("About", "Needle"))?
         wikid.repo.put("wiki/guides/z.md", wikid.repo.page("guide", "Nothing"))?
         let all = paths(run(c, Options { limit: 50, query: " needle " })?)
-        // Equal scores keep the order of the paths.
         assert all == ["wiki/concepts/a.md", "wiki/concepts/b.md", "wiki/concepts/c.md", "wiki/concepts/d.md", "wiki/guides/a.md"]
         for limit in 1..7 {
             for offset in 0..8 {
@@ -102,7 +101,6 @@ test "a search needs a query and a limit from 1 to 50" {
 }
 
 test "a title beats a path, a path a summary, a summary a heading and a heading the body" {
-    // The same six words in every page. Only the place of the needle differs.
     for picks in wikid.proof.every([5, 5]) {
         if picks[0] >= picks[1] { continue }
         provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks } {
@@ -111,7 +109,6 @@ test "a title beats a path, a path a summary, a summary a heading and a heading 
             for i in 0..2 {
                 let words: Vec<str> = ["one", "one", "one", "one", "one"]
                 words[picks[i]] = "needle"
-                // The weaker place has the earlier path.
                 let path = "wiki/concepts/${2 - i}-${words[1]}.md"
                 let header = "---\ntype: concept\ntitle: ${words[0]}\n---\n"
                 wikid.repo.put(path, "$header${words[2]}\n\n## ${words[3]}\n\n${words[4]}\n")?
@@ -127,7 +124,6 @@ test "an exact title comes first, then a document, then the rest" {
         provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks } {
             let c = wikid.repo.load()?
             let (document, exact) = (picks[0] == 1, picks[1] == 1)
-            // The page repeats the words in every field, so only the rule for exact titles beats it.
             wikid.repo.put("wiki/concepts/build-cache-build-cache.md", wikid.repo.page("concept", "Build cache and build cache"))?
             wikid.repo.put("wiki/concepts/plain.md", "---\ntype: concept\ntitle: A text\n---\nFirst.\n\nThe build cache.\n")?
             if document { wikid.repo.put("PRODUCT.md", "# A text\n\nFirst.\n\nThe build cache.\n")? }
@@ -156,7 +152,6 @@ test "the answer names every field once" {
 }
 
 test "a result says its sentence, else its first paragraph, else its title" {
-    // The configured field, whether the page has one, and whether it has a paragraph.
     for picks in wikid.proof.every([2, 3, 2, 2]) {
         provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks } {
             let field = ["description", "tldr"][picks[0]]

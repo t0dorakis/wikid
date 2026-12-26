@@ -8,7 +8,6 @@ test "the header ends at the first closing line and the body keeps its place" {
         for i in picks { lines.push(shapes[i].clone()) }
         let text = std.text.join(lines, "\n")
         let s = split(text)
-        // An empty header doesn't count, and a closing line has to end.
         let close: u64 = 0
         for i in 2..std.num.max(lines.len(), 3) - 1 { if close == 0 && lines[i] == "---" { close = i } }
         if lines.is_empty() || lines[0] != "---" || close == 0 {
@@ -57,7 +56,6 @@ test "a summary ends after 220 characters" {
     for length in 210..230 {
         let line = "x".repeat(length)
         assert summary(line) == "x".repeat(std.num.min(length, 220))
-        // An emoji counts as two, and stays whole.
         assert summary("${line}😀y").starts_with(summary(line))
         assert wikid.unicode.units(summary("${line}😀y")) <= 221
     }

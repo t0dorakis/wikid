@@ -24,7 +24,6 @@ test "a kebab name is lowercase words between single hyphens" {
 test "a path lies below another exactly when it adds folders" {
     let parts: [str; 2] = ["a", "ab"]
     for root in ["/", "C:/"] {
-        // The first choice says how many parts belong to the base.
         wikid.proof.combinations([5, 5, 2, 2, 2, 2, 2]) { picks =>
             let (shared, more) = (picks[0], picks[1])
             let names: Vec<str> = []
@@ -147,9 +146,7 @@ test "every mistake in the configuration is named, alone and next to every other
         if picks[0] > picks[1] { continue }
         let (first, second) = (MISTAKES[picks[0]], MISTAKES[picks[1]])
         let text = wikid.repo.config().replace(first.0, first.1)
-        // Two changes to the same place can't stand together, and a new name shows in later messages.
         if picks[0] == 5 && (picks[1] == 6 || picks[1] == 7) || picks[0] >= 38 && picks[0] != picks[1] { continue }
-        // A field of an unknown type can't have a length either.
         if picks[0] == 25 && (picks[1] == 44 || picks[1] == 45) { continue }
         if picks[0] != picks[1] && !text.contains(second.0) { continue }
         if picks[0] != picks[1] { text = text.replace(second.0, second.1) }
@@ -222,7 +219,6 @@ const PARTS: [str; 9] = [
 ]
 
 test "a part that the configuration leaves out is off" {
-    // One of three wikis and one of three kinds of artifacts, and every other part or not.
     for picks in wikid.proof.every([3, 2, 2, 2, 2, 3, 2]) {
         let parts: Vec<str> = ["\"version\": 1", "\"pageTypes\": { \"note\": { \"folder\": \"notes\" } }"]
         parts.push(if picks[0] == 0 { "\"wiki\": { \"root\": \"wiki\" }" } else { PARTS[picks[0] - 1].clone() })
@@ -333,7 +329,6 @@ test "no two places of a wiki overlap" {
         let (first, second, clash) = paths[picks[2]]
         let text = wikid.repo.config()
         for (place, path) in [(picks[0], first.clone()), (picks[1], second.clone())] {
-            // A document counts from the repository, everything else from the wiki.
             let full = if place == 6 { "wiki/$path" } else { path.clone() }
             let old = places[place]
             text = text.replace(old.clone(), "${old[..(std.text.rfind(old[..old.len() - 1], "\"") ?? 0) + 1]}$full\"")
@@ -364,7 +359,6 @@ test "a link may not lead a configured path out of its place" {
                 if place != "wiki" { std.sys.Fs.make_dir_all("/repo/wiki/inside")? }
                 if place == "wiki" && target == "/repo/wiki/inside" { continue }
                 std.sys.Fs.symlink(target, "/repo/$place")?
-                // The wiki itself and documents may be anywhere in the repository, the rest only in the wiki.
                 let is_allowed = target == "/repo/wiki/inside" && place != "PRODUCT.md"
                     || target == "/repo/wiki2" && (place == "wiki" || place == "PRODUCT.md")
                     || target == "/repo/wiki/inside" && place == "PRODUCT.md"

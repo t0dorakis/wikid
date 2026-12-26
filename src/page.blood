@@ -39,7 +39,6 @@ pub fn slugify(s: str) -> str {
                         continue
                     }
                 }
-                // A combining accent belongs to the letter before it.
                 if d.c >= 0x300 && d.c <= 0x36f { continue }
                 if !out.is_empty() && !out.ends_with("-") { out.push("-") }
             },
@@ -92,7 +91,8 @@ pub fn create(c: wikid.contract.Contract, o: Options) -> std.json.Value
     out.finish()
 }
 
-/// Refuses a folder that `t` doesn't allow, or that a link leads out of the repository.
+/// Refuses a folder that `t` doesn't allow, or that a link leads out of the repository. For a new
+/// folder, its nearest parent that exists decides.
 priv fn check_folder(c: wikid.contract.Contract, t: wikid.contract.PageType, folder: str) needs { std.sys.Fs } fails { wikid.Failure } {
     let fits = false
     for pattern in t.also_in { if wikid.contract.fits_pattern(pattern, folder) { fits = true } }
@@ -100,7 +100,6 @@ priv fn check_folder(c: wikid.contract.Contract, t: wikid.contract.PageType, fol
         let allowed = if t.also_in.is_empty() { "none, so leave --in out" } else { std.text.join(t.also_in, ", ") }
         fail wikid.Failure.usage("a ${t.name} can't be in \"$folder\" (folders outside the wiki: $allowed)")
     }
-    // The folder may be new, so its nearest parent that exists decides.
     let at = std.path.join(c.root, folder)
     while !wikid.files.exists(at) { at = std.path.parent(at) ?? "/" }
     if wikid.contract.contained(c.root, at).is_none() { fail wikid.Failure.usage("$folder leads out of the repository") }

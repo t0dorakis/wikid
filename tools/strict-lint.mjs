@@ -1,7 +1,7 @@
 // Fails on every finding in our own code: warnings, advice, dead code and complex functions.
-// `blood lint` alone fails only on warnings. Advice about the libraries in `.blood/pkgs` doesn't count.
+// `blood lint` alone fails only on warnings. Advice about the libraries doesn't count.
 import { spawnSync } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 
 const MAX_COMPLEXITY = 20
 
@@ -35,6 +35,16 @@ for (const module of map.modules) {
   // Also fails when a new version of Blood no longer reports the number.
   if (!(module.max_cc <= MAX_COMPLEXITY)) {
     problems.push(`${module.max_cc_name}: complexity ${module.max_cc}, the limit is ${MAX_COMPLEXITY}`)
+  }
+}
+// A plain comment is either in a string, or a finding. `///` stays, because `blood map --docs` shows it.
+const TOKENS = /"""[^]*?"""|r(#+)"[^]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])+'|\/\/.*/g
+for (const name of readdirSync("src")) {
+  const text = readFileSync(`src/${name}`, "utf8")
+  for (const { 0: token, index } of text.matchAll(TOKENS)) {
+    if (!/^\/\/(?!\/)/.test(token) || token === "// x-release-please-version") continue
+    const line = text.slice(0, index).split("\n").length
+    problems.push(`src/${name}:${line}: remove the comment. Use a name, a test, or the \`///\` of the declaration`)
   }
 }
 // Blood can turn rules off in this file. We repair the code instead.

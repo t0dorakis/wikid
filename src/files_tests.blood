@@ -39,7 +39,6 @@ test "a new file never replaces another" {
             try { create(path, "two", "it")? } catch { wikid.Failure { exit, .. } => { got = exit } }
             assert got == wikid.EXIT_CONFLICT && read("/a/b/c.md") == .Some("one")
         }
-        // A file stands where a folder has to be.
         let got: u8 = 0
         try { create("/a/b/c.md/d.md", "two", "it")? } catch { wikid.Failure { exit, .. } => { got = exit } }
         assert got != 0 && read("/a/b/c.md") == .Some("one")

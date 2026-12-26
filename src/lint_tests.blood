@@ -37,9 +37,7 @@ const DEFECTS: [(str, str, str); 13] = [
 const DECISION: str = "---\ntitle: T\ntype: decision\ncreated: 1970-01-01\nupdated: 1970-01-01\nstatus: active\nimmutable: false\nrelations:\n  related: []\n  supports: []\nsources: []\n---\n# T\n\n## Context\n\nText\n\n## Decision\n\n## Consequences\n"
 
 test "every set of defects in a page is reported exactly" {
-    // Two defects of the type exclude each other, so they share a choice.
     for picks in wikid.proof.every([2, 2, 2, 2, 3, 2, 2, 2, 2, 2, 2, 2]) {
-        // Three at once are enough: no check looks at more than two parts of a page.
         let count: u64 = 0
         for p in picks { if p > 0 { count += 1 } }
         if count > 3 { continue }
@@ -75,7 +73,6 @@ test "every set of defects around the pages is reported exactly" {
             wikid.repo.put("wiki/threads/t/any.md", "fine")?
             wikid.repo.put("wiki/visualizations/any.md", "fine")?
             wikid.repo.put("wiki/log/2026-01-01-000000-a.jsonl", "{\"timestamp\":\"t\",\"kind\":\"k\",\"summary\":\"s\"}\n")?
-            // The order of the report: pages, then the log, the index and the documents.
             if picks[0] == 1 {
                 wikid.repo.put("wiki/_stray.md", "x")?
                 want.push("E _stray.md: a page must stand in the folder of its type, not right below the wiki root\n")
@@ -148,7 +145,6 @@ priv fn verdict(field: str, value: str) -> str
 }
 
 test "a value counts exactly when it has the kind of its field" {
-    // Every value, and one digit for each kind: whether it fits.
     let kinds: [str; 6] = ["string", "boolean", "number", "date", "list", "pages"]
     for (value, fits, shown) in [
         ("word", "100000", "\"word\""), ("\"true\"", "100000", "\"true\""), ("\"\"", "000000", "\"\""), ("true", "010000", "\"true\""), ("False", "010000", "\"False\""),
@@ -205,7 +201,6 @@ test "every check reports at the level that the configuration gives it" {
             wikid.repo.put("wikid.config.json", wikid.repo.config().replace("\"version\": 1", "\"version\": 1, \"lint\": { \"${keys[picks[0]]}\": \"$level\" }")
                 .replace("\"updated\": { \"type\": \"date\"", "\"ends\": { \"type\": \"date\", \"dueWhile\": [\"active\"] }, \"updated\": { \"type\": \"date\""))?
             wikid.repo.put("wiki/guides/z.md", wikid.repo.page("guide", "Z"))?
-            // One page for each check, which breaks only its rule. A clash of names needs a second one.
             let found = match picks[0] {
                 0 => {
                     wikid.repo.put("wiki/a.md", "x")?
@@ -255,7 +250,6 @@ test "a deadline counts after its day and only in the named statuses" {
         provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
             let status = ["open", "running", "done", ""][picks[1]]
             let due = if picks[2] == 1 { ", \"dueWhile\": [\"open\", \"running\"]" } else { "" }
-            // The first date with a deadline is still ahead, and must not hide the second one.
             let fields = "{ \"next\": { \"type\": \"date\"$due }, \"ends\": { \"type\": \"date\"$due }, \"other\": { \"type\": \"date\" } }"
             wikid.repo.put("wikid.config.json", "{ \"version\": 1, \"wiki\": { \"root\": \"wiki\" }, \"pageTypes\": { \"note\": { \"folder\": \"notes\", \"fields\": $fields } } }")?
             wikid.repo.put("wiki/notes/a.md", "---\nother: 1969-01-01\nnext: 1970-06-01\nstatus: $status\n${days[picks[0]]}---\n# A\n")?
@@ -285,7 +279,6 @@ test "a page that another one supersedes says so" {
     for (relation, status, want) in [
         ("supersedes", "active", "E guides/b.md: concepts/a.md supersedes this page, so its status must be superseded\n"),
         ("supersedes", "superseded", ""), ("related", "active", ""),
-        // One finding or one good page doesn't end the check of the others.
         ("supersedes: [concepts/c, guides/b]\n  related", "active", "E guides/b.md: concepts/a.md supersedes this page, so its status must be superseded\n"),
         ("supersedes: [none, guides/b]\n  related", "active", "E concepts/a.md: relations.supersedes: \"none\" does not resolve to any page\nE guides/b.md: concepts/a.md supersedes this page, so its status must be superseded\n"),
     ] {
@@ -351,7 +344,6 @@ test "file names with a date have a day and a lowercase slug" {
 
 /// Whether `push_wikilinks` finds the names that stand between double brackets.
 priv fn finds_wikilinks(text: str) -> bool {
-    // Take every "]]" and look back for the "[[" that belongs to it.
     let want: Vec<str> = []
     let parts = text.split("]]")
     for i in 0..parts.len() - 1 {
@@ -436,7 +428,6 @@ test "a page counts as connected through any kind of link, in both directions" {
             c.checks.warn_after = .Some(7)
             c.checks.error_after = .Some(30)
             let old = wikid.repo.page("concept", "A").replace("2026-01-01", "1969-12-31").replace("2026-01-02", "1970-01-01")
-            // The date of the last update, of the creation, or none at all.
             if picks[2] == 1 { old = old.replace("created: 1969-12-31", "created: 1970-01-01").replace("updated: 1970-01-01", "updated: soon") }
             if picks[2] == 2 { old = old.replace("1969-12-31", "never").replace("1970-01-01", "never") }
             let way = ways[picks[0]].clone()
@@ -449,7 +440,6 @@ test "a page counts as connected through any kind of link, in both directions" {
             }
             wikid.repo.put("wiki/concepts/a.md", old)?
             wikid.repo.put("wiki/guides/b.md", wikid.repo.page("guide", "B").replace("2026-01-01", "1970-01-01").replace("2026-01-02", "1970-01-01"))?
-            // A young page before the others, and an old one after them.
             wikid.repo.put("wiki/concepts/0.md", wikid.repo.page("concept", "N").replace("2026-01-02", "1970-02-09"))?
             wikid.repo.put("wiki/guides/z.md", wikid.repo.page("guide", "Z").replace("2026-01-02", "1970-01-01"))?
             let start = std.sys.Clock.wall().ns.div_floor(86_400_000_000_000)

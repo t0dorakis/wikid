@@ -67,7 +67,6 @@ test "read opens a page outside the wiki and nothing beside it" {
                 let _ = wikid.read.run(c, f.0, 0, 10)?
                 true
             } catch { wikid.Failure { .. } => false }
-            // Every text in the wiki is open, and so is a README that explains a folder.
             assert is_open == (f.1 || f.0 == "services/app/guides/README.md" || f.0 == "services/app/guides/.hidden.md")
         }
     }
@@ -91,7 +90,6 @@ test "a page outside the wiki obeys the rules of its type" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         furnish()?
         let page = wikid.repo.page("guide", "T")
-        // The same name in two services and in the wiki is fine.
         wikid.repo.put("services/app/guides/a.md", page)?
         wikid.repo.put("services/pay/guides/a.md", page)?
         wikid.repo.put("wiki/guides/a.md", page)?

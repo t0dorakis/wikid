@@ -59,7 +59,6 @@ priv fn agrees(sources: Vec<Vec<u64>>, hidden: u64) -> bool {
         for i in sources[s] { lines.push(LINES[i].clone()) }
         given.push(wikid.corpus.Source { path: "p$s", text: std.text.join(lines, "\n"), from })
     }
-    // Hidden lines count, but show nothing and match nothing.
     let padded: Vec<Vec<u64>> = []
     for s in sources {
         let all: Vec<u64> = Vec.filled(hidden, 0)

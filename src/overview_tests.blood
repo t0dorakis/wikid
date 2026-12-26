@@ -98,7 +98,6 @@ test "a thread shows its folder name, and five artifacts are enough" {
 }
 
 test "the catalog lists exactly the pages that pass every filter" {
-    // Each page: folder, status, source, relation kind.
     let pages: [(str, str, str, str); 4] = [
         ("concepts/a", "active", "s", "extends"), ("concepts/b", "draft", "", "related"), ("guides/c", "active", "s", "related"), ("guides/d", "", "", ""),
     ]
@@ -127,7 +126,6 @@ test "the catalog lists exactly the pages that pass every filter" {
             if picks[1] > 0 { f.status = .Some(["", "active", "draft"][picks[1]].clone()) }
             if picks[2] > 0 { f.source = .Some(["", "s", "none"][picks[2]].clone()) }
             if picks[3] > 0 { f.relation = .Some(relations[picks[3]].clone()) }
-            // No limit, all of them, one and nine.
             let limit: u64 = [9u64, 0, 1, 9][picks[4]]
             if picks[4] > 0 { f.limit = .Some(limit) }
             if limit > 0 { want = want[..std.num.min(limit, want.len())].to_vec() }
@@ -150,7 +148,6 @@ test "the catalog puts the newest first, then sorts by title and path" {
             for i in 0..2 {
                 wikid.repo.put("wiki/concepts/$i.md", "---\ntype: concept\n${dates[picks[i * 2]]}title: ${["A", "B"][picks[i * 2 + 1]]}\n---\n")?
             }
-            // A page without a date shows "unknown", which sorts before every year.
             let (a, b) = (keys[picks[0]] * 2 + picks[1], keys[picks[2]] * 2 + picks[3])
             let want: Vec<str> = if a <= b { ["wiki/concepts/0.md", "wiki/concepts/1.md"] } else { ["wiki/concepts/1.md", "wiki/concepts/0.md"] }
             wikid.proof.check(paths(catalog(c, Filters {})?, "pages") == want, picks)

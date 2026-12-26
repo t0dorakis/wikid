@@ -19,7 +19,6 @@ pub fn combinations(bounds: Vec<u64>, law: (Vec<u64>) -> bool) -> Verdict {
     loop {
         if !law(picks) { return .Refuted { case: picks } }
         cases += 1
-        // Counts up like an odometer, last wheel first.
         let wheel = bounds.len()
         while wheel > 0 && picks[wheel - 1] + 1 == bounds[wheel - 1] {
             wheel -= 1

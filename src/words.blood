@@ -42,7 +42,6 @@ pub fn Words.next(mut w: Words, text: [u8]) -> bool {
         let next = end + 1
         let b = text[end]
         if b >= 0x80 {
-            // Only the first byte of a character decides.
             if b & 0xc0 == 0x80 { continue }
             let d = wikid.unicode.decode(text, end)
             if !wikid.unicode.is_separator(d.c) { continue }

@@ -3,7 +3,7 @@ namespace wikid.contract
 
 pub const CONFIG_NAME: str = "wikid.config.json"
 
-// What each part of the configuration can hold. `schema.json` says the same.
+/// What the configuration can hold, here and in the lists below. `schema.json` says the same.
 const CONFIG_KEYS: [str; 13] = [
     "$$schema", "version", "command", "wiki", "documents", "fields",
     "relations", "pageTypes", "log", "artifacts", "find", "orient", "lint",
@@ -809,6 +809,7 @@ priv fn push_place(mut out: Vec<Place>, place: Option<Place>, label: str) {
     if place is .Some(found) { out.push(Place { path: label.clone(), absolute: found.absolute.clone() }) }
 }
 
+/// Refuses folders that overlap. `alsoIn` folders may lie in each other, because each holds only its own files.
 priv fn check_overlaps(c: Contract) fails { wikid.Failure } {
     let folders: Vec<Place> = []
     for t in c.page_types { folders.push(Place { path: "pageTypes.${t.name}.folder", absolute: t.absolute.clone() }) }
@@ -816,7 +817,6 @@ priv fn check_overlaps(c: Contract) fails { wikid.Failure } {
     push_place(mut folders, c.threads, "artifacts.threads")
     push_place(mut folders, c.visualizations, "artifacts.visualizations")
     check_disjoint(folders, "directory")?
-    // A folder holds only its own files, so one below another is fine.
     let owners: Map<str, str> = Map.new()
     for t in c.page_types {
         for place in t.nearby {

@@ -4,7 +4,6 @@ namespace wikid.search
 const LETTERS: [str; 4] = ["a", "B", "ä", "Ä"]
 
 test "a word matches when it is the same, or starts with three or more letters of the query" {
-    // One to three letters of the query, then one to four of the word.
     wikid.proof.combinations([3, 4, 4, 4, 4, 4, 4, 4, 4]) { picks =>
         let asked = wikid.proof.spell(LETTERS, picks[2..picks[0] + 3])
         let word = wikid.proof.spell(LETTERS, picks[5..picks[1] + 6])
@@ -43,7 +42,6 @@ test "a query keeps its first 64 words" {
         let q = Query.parse(text)
         assert q.terms.len() == std.num.min(count, 64) && q.order.len() == q.terms.len()
         for i in 0..count { assert q.matches("w${i + 100}") == if i < 64 { 1 << i } else { 0 } }
-        // A known word in another case still counts, even after words that were left out.
         let again = Query.parse("${text}W100")
         assert again.order.len() == q.order.len() + 1 && again.order[q.order.len()] == 0
     }
@@ -103,7 +101,6 @@ priv fn plain_score(asked: Vec<str>, pages: Vec<Vec<str>>, page: u64) -> f64 {
 test "scores are those of the formula" {
     let texts: [str; 6] = ["", "abc", "Abc abc x", "abcde y", "x y z", "de abc"]
     let queries: [str; 4] = ["abc", "abc x", "de Abc abc", "none"]
-    // Three pages with a text in one of two fields, and a query.
     wikid.proof.combinations([6, 6, 3, 6, 3, 5, 4]) { picks =>
         let pages: Vec<Vec<str>> = []
         for i in 0..3 {
@@ -126,7 +123,6 @@ test "scores are those of the formula" {
 }
 
 test "more of the query beats more of one word, and a title beats every other field" {
-    // Both pages hold one more word in each field, so that only the matches differ.
     wikid.proof.combinations([5, 5]) { picks =>
         let q = Query.parse("alpha beta")
         let both: Vec<str> = ["x", "x", "x", "x", "x"]
