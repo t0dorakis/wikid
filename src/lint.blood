@@ -1,7 +1,7 @@
 /// `wikid lint`: checks pages, links, the event log and the index.
 namespace wikid.lint
 
-/// One problem. `at` is a path below the wiki root.
+/// One problem. `at` is a path below the wiki root, or below the repository root for a page outside the wiki.
 pub struct Finding { pub is_error: bool, pub at: str, pub message: str }
 
 /// Everything one run found.
@@ -30,6 +30,8 @@ priv struct Reference { label: str, target: str }
 /// What the checks across pages need from one page.
 priv struct Page {
     path: str
+    /// Whether the page is outside the wiki. Then its path starts at the repository root.
+    is_nearby: bool
     slug: str
     tail: str
     findings: Vec<Finding>
@@ -47,10 +49,10 @@ priv struct Page {
 pub fn run(c: wikid.contract.Contract) -> Report needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let findings: Vec<Finding> = []
     let paths = page_paths(c, mut findings)
-    let pages = std.tasks.par_map_dynamic(paths, 8) { path => read_page(c, path) }
+    let pages = std.tasks.par_map_dynamic(paths, 8) { one => read_page(c, one.0, one.1) }
     for p in pages { for f in p.findings { findings.push(f.clone()) } }
     let slugs = Slugs.of(pages)
-    check_unique(slugs, c.checks.duplicate_names, mut findings)
+    check_unique(pages, slugs, c.checks.duplicate_names, mut findings)
     for p in pages {
         for r in p.references {
             if !slugs.known.contains_str(r.target) {
@@ -86,8 +88,8 @@ priv fn is_below(place: Option<wikid.contract.Place>, path: str) -> bool {
 }
 
 /// Every page to check. Markdown right below the wiki root is a finding of its own.
-priv fn page_paths(c: wikid.contract.Contract, mut findings: Vec<Finding>) -> Vec<str> needs { std.sys.Fs } {
-    let out: Vec<str> = []
+priv fn page_paths(c: wikid.contract.Contract, mut findings: Vec<Finding>) -> Vec<(str, bool)> needs { std.sys.Fs } {
+    let out: Vec<(str, bool)> = []
     let walk = wikid.files.Walk { root: c.wiki.absolute.clone(), covered: [c.wiki.absolute.clone()] }
     walk.enter(c.wiki.absolute)
     for path in walk.unread { error(mut findings, c.wiki_relative(path), "folder cannot be read") }
@@ -101,21 +103,30 @@ priv fn page_paths(c: wikid.contract.Contract, mut findings: Vec<Finding>) -> Ve
         let name = std.path.file_name_view(path) ?? ""
         let is_artifact = is_below(c.threads, path) || is_below(c.visualizations, path)
         if name == "_README.md" || name.ends_with(".conversation.md") || is_artifact { continue }
-        out.push(path)
+        out.push((path, false))
+    }
+    for t in c.page_types {
+        for place in t.nearby { for path in move wikid.corpus.nearby_pages(c, place) { out.push((path, true)) } }
     }
     out
 }
 
-priv fn read_page(c: wikid.contract.Contract, path: str) -> Page needs { std.sys.Fs } {
+/// The type that the folder of `p` stands for.
+priv fn type_of(c: wikid.contract.Contract, p: Page) -> Option<view wikid.contract.PageType> {
+    if p.is_nearby { c.type_nearby(p.path) } else { c.type_for(p.path) }
+}
+
+priv fn read_page(c: wikid.contract.Contract, path: str, is_nearby: bool) -> Page needs { std.sys.Fs } {
     let slug: str = path[..path.len() - 3].clone()
     let p = Page {
-        path: path.clone(), slug: slug.clone(), tail: (std.path.file_name_view(slug) ?? "").to_owned(),
+        path: path.clone(), is_nearby, slug: slug.clone(), tail: (std.path.file_name_view(slug) ?? "").to_owned(),
         findings: [], references: [], wikilinks: [], links: [], status: "", day: .None, deadlines: [],
     }
-    let expected = c.type_for(path)
+    let expected = type_of(c, p)
+    let base: str = if is_nearby { c.root.clone() } else { c.wiki.absolute.clone() }
     let folder: view str = std.path.parent_view(path) ?? ""
     if expected.is_none() { note(mut p.findings, c.checks.unmapped_folders, path, "folder $folder belongs to no page type") }
-    let .Some(text) = wikid.files.read(std.path.join(c.wiki.absolute, path)) else {
+    let .Some(text) = wikid.files.read(std.path.join(base, path)) else {
         error(mut p.findings, path, "page cannot be read")
         return p
     }
@@ -125,7 +136,7 @@ priv fn read_page(c: wikid.contract.Contract, path: str) -> Page needs { std.sys
     // Without the check for foreign folders, their pages only take part in links.
     let is_foreign = expected.is_none() && c.checks.unmapped_folders is .Off
     if !parts.present {
-        if !is_foreign && needs_header(c, path) { error(mut p.findings, path, "missing frontmatter") }
+        if !is_foreign && needs_header(c, p) { error(mut p.findings, path, "missing frontmatter") }
     } else {
         let m = wikid.frontmatter.parse(text[parts.yaml_from..parts.yaml_to])
         if m.error is .Some(why) {
@@ -153,13 +164,13 @@ priv fn is_slug(b: [u8]) -> bool {
     true
 }
 
-/// The fields that the page at `path` can have.
-priv fn fields_for(c: wikid.contract.Contract, path: str) -> Vec<wikid.contract.Field> {
-    if c.type_for(path) is .Some(t) { t.fields.clone() } else { c.fields.clone() }
+/// The fields that `p` can have.
+priv fn fields_for(c: wikid.contract.Contract, p: Page) -> Vec<wikid.contract.Field> {
+    if type_of(c, p) is .Some(t) { t.fields.clone() } else { c.fields.clone() }
 }
 
-priv fn needs_header(c: wikid.contract.Contract, path: str) -> bool {
-    for f in fields_for(c, path) { if f.required { return true } }
+priv fn needs_header(c: wikid.contract.Contract, p: Page) -> bool {
+    for f in fields_for(c, p) { if f.required { return true } }
     false
 }
 
@@ -250,7 +261,7 @@ priv fn check_value(f: wikid.contract.Field, text: str, mut p: Page) {
 
 priv fn check_metadata(c: wikid.contract.Contract, m: wikid.frontmatter.Metadata, body: str, mut p: Page) {
     let path = p.path.clone()
-    for f in fields_for(c, path) { check_field(m, f, mut p) }
+    for f in fields_for(c, p) { check_field(m, f, mut p) }
     for name in c.relations {
         let .Some(id) = m.relation_node(name) else { continue }
         if m.doc.kind(id) is .Seq {
@@ -261,11 +272,11 @@ priv fn check_metadata(c: wikid.contract.Contract, m: wikid.frontmatter.Metadata
     }
     p.status = m.text("status") ?? ""
     p.day = wikid.corpus.either(day_of(m, "updated"), day_of(m, "created"))
-    for f in fields_for(c, path) {
+    for f in fields_for(c, p) {
         if !f.due_while.contains(p.status) { continue }
         if day_of(m, f.name) is .Some(day) { p.deadlines.push((f.name.clone(), day)) }
     }
-    let .Some(t) = c.type_for(path) else { return }
+    let .Some(t) = type_of(c, p) else { return }
     let kind = m.text("type") ?? t.name.clone()
     if kind != t.name {
         let folder: view str = std.path.parent_view(path) ?? ""
@@ -371,12 +382,16 @@ priv fn Slugs.resolve(s: Slugs, target: str) -> Vec<str> {
     []
 }
 
-priv fn check_unique(s: Slugs, level: wikid.contract.Level, mut findings: Vec<Finding>) {
-    for group in s.groups {
+/// Pages outside the wiki may share a name, because each service names its own pages.
+priv fn check_unique(pages: Vec<Page>, s: Slugs, level: wikid.contract.Level, mut findings: Vec<Finding>) {
+    for all in s.groups {
+        let group: Vec<str> = []
+        for slug in all {
+            if s.known.get_cloned_str(slug) is .Some(i) { if !pages[i].is_nearby { group.push(slug.clone()) } }
+        }
         if group.len() < 2 { continue }
         let tail = std.path.file_name_view(group[0]) ?? ""
-        let all = std.text.join(group, ", ")
-        note(mut findings, level, "(global)", "slug tail \"$tail\" appears in several folders: $all")
+        note(mut findings, level, "(global)", "slug tail \"$tail\" appears in several folders: ${std.text.join(group, ", ")}")
     }
 }
 
@@ -392,8 +407,8 @@ priv fn check_wikilinks(checks: wikid.contract.Checks, p: Page, s: Slugs, mut fi
     }
 }
 
-/// The slug a Markdown link leads to, when it leads into the wiki.
-priv fn link_slug(c: wikid.contract.Contract, page: str, link: str) -> str {
+/// The slug a Markdown link leads to, when it leads to a page.
+priv fn link_slug(c: wikid.contract.Contract, page: Page, link: str) -> str {
     let target: str = wikid.unicode.trim(link).to_owned()
     let stops: [u8; 2] = ['#', '?']
     for stop in stops {
@@ -406,8 +421,10 @@ priv fn link_slug(c: wikid.contract.Contract, page: str, link: str) -> str {
         target[1..].clone()
     } else if target.starts_with(root) {
         target[root.len()..].clone()
-    } else if target.starts_with("./") || target.starts_with("../") {
-        std.path.normalize(std.path.join(std.path.parent(page) ?? "", target))
+    } else if page.is_nearby || target.starts_with("./") || target.starts_with("../") {
+        let from = if page.is_nearby { page.path.clone() } else { "$root${page.path}" }
+        let full = std.path.normalize(std.path.join(std.path.parent(from) ?? "", target))
+        if full.starts_with(root) { full[root.len()..].clone() } else { full }
     } else {
         target
     }
@@ -427,7 +444,7 @@ priv fn check_connected(
             let found = s.resolve(w)
             if found.len() == 1 { targets.push(found[0].clone()) }
         }
-        for l in pages[i].links { targets.push(link_slug(c, pages[i].path, l)) }
+        for l in pages[i].links { targets.push(link_slug(c, pages[i], l)) }
         for t in targets {
             if s.known.get_cloned_str(t) is .Some(j) {
                 linked[i] = true

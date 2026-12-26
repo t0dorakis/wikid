@@ -4,7 +4,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 blood check
-findings=$(blood --json lint 2>/dev/null)
+# With a warning, lint fails. The next lines report it.
+findings=$(blood --json lint 2>/dev/null) || true
 case "$findings" in
   *'"warnings":0,'* | *'"warnings": 0,'*) ;;
   *) blood lint >&2; echo "blood lint has warnings" >&2; exit 1 ;;

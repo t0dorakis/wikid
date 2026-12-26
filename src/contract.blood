@@ -13,7 +13,7 @@ const ARTIFACT_KEYS: [str; 2] = ["threads", "visualizations"]
 const FIND_KEYS: [str; 2] = ["sentence", "limit"]
 const ORIENT_KEYS: [str; 2] = ["sections", "includeArtifacts"]
 const FIELD_KEYS: [str; 6] = ["type", "required", "values", "default", "maxLength", "dueWhile"]
-const TYPE_KEYS: [str; 5] = ["folder", "datePrefix", "fields", "requiredSections", "template"]
+const TYPE_KEYS: [str; 6] = ["folder", "alsoIn", "datePrefix", "fields", "requiredSections", "template"]
 const LOG_KEYS: [str; 3] = ["enabled", "folder", "vocabulary"]
 const VOCABULARY_KEYS: [str; 2] = ["@context", "@type"]
 const SECTION_KEYS: [str; 3] = ["id", "pageType", "limit"]
@@ -49,11 +49,15 @@ pub struct Field {
     pub due_while: Vec<str>
 }
 
-/// One kind of page and the folder that holds it.
+/// One kind of page and the folders that hold it.
 pub struct PageType {
     pub name: str
     pub folder: str
     pub absolute: str
+    /// Folders outside the wiki, from the repository root. `*` stands for the name of one folder.
+    pub also_in: Vec<str>
+    /// The folders that `also_in` leads to right now, with their path from the repository root.
+    pub nearby: Vec<Place>
     pub date_prefix: bool
     /// The shared fields and the ones of this type.
     pub fields: Vec<Field>
@@ -141,6 +145,52 @@ pub fn Contract.type_for(c: Contract, path: str) -> Option<view PageType> {
         if c.page_types[i].folder == folder { return c.page_types.get_view(i) }
     }
     .None
+}
+
+/// The page type whose folder outside the wiki directly holds `path`, which starts at the repository root.
+pub fn Contract.type_nearby(c: Contract, path: str) -> Option<view PageType> {
+    let folder: view str = std.path.parent_view(path) ?? "."
+    for i in 0..c.page_types.len() {
+        for place in c.page_types[i].nearby { if place.path == folder { return c.page_types.get_view(i) } }
+    }
+    .None
+}
+
+/// Whether `folder` fits `pattern`, where `*` stands for the name of one folder.
+pub fn fits_pattern(pattern: str, folder: str) -> bool {
+    let wanted = std.text.split_views(pattern, "/")
+    let given = std.text.split_views(folder, "/")
+    if wanted.len() != given.len() { return false }
+    for i in 0..wanted.len() {
+        let is_open = wanted[i] == "*" && !given[i].starts_with(".")
+        if !is_open && wanted[i] != given[i] { return false }
+    }
+    true
+}
+
+/// The folders that `pattern` leads to, from the repository root. Hidden folders and links that leave it don't count.
+priv fn expand(root: str, pattern: str) -> Vec<Place> needs { std.sys.Fs } {
+    let found: Vec<str> = [""]
+    for segment in std.text.split_views(pattern, "/") {
+        let next: Vec<str> = []
+        for base in found {
+            let start = if base.is_empty() { "" } else { "$base/" }
+            if segment != "*" {
+                next.push("$start$segment")
+                continue
+            }
+            let entries = std.sys.Fs.list(std.path.join(root, base)) catch { std.sys.IoError { .. } => continue }
+            for e in entries {
+                if !(e.kind is .File) && !e.name.starts_with(".") { next.push("$start${e.name}") }
+            }
+        }
+        found = next
+    }
+    let out: Vec<Place> = []
+    for path in move found {
+        if contained(root, std.path.join(root, path)) is .Some(absolute) { out.push(Place { path, absolute }) }
+    }
+    out
 }
 
 /// The documents that always count as knowledge: the configured files, then the schema.
@@ -572,11 +622,27 @@ priv fn read_page_types(mut r: Reader, config: std.json.Value, shared: Vec<Field
             name,
             folder: r.path(values.get(i), at, "folder").path,
             absolute: "",
+            also_in: read_patterns(mut r, values.get(i), at),
+            nearby: [],
             date_prefix: r.flag(values.get(i), at, "datePrefix", false),
             fields: read_fields(mut r, values.get(i), at, shared),
             template: read_template(mut r, values.get(i), at, required_sections),
             required_sections,
         })
+    }
+    out
+}
+
+priv fn read_patterns(mut r: Reader, v: std.json.Value, at: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in r.list(v, at, "alsoIn") {
+        let pattern = item.as_str() ?? ""
+        let here = "$at.alsoIn.${out.len()}"
+        r.check_path(pattern, here)
+        for segment in std.text.split_views(pattern, "/") {
+            if segment != "*" && segment.contains("*") { r.add(here, "* must stand for a whole folder name") }
+        }
+        out.push(pattern)
     }
     out
 }
@@ -725,6 +791,11 @@ priv fn resolve_paths(mut c: Contract) needs { std.sys.Fs } fails { wikid.Failur
     }
     for i in 0..c.page_types.len() {
         c.page_types[i].absolute = settle(wiki, c.page_types[i].folder, "pageTypes.${c.page_types[i].name}.folder")?
+        let nearby: Vec<Place> = []
+        for pattern in c.page_types[i].also_in {
+            for place in move expand(c.root, pattern) { nearby.push(place) }
+        }
+        c.page_types[i].nearby = nearby
     }
     if std.mem.take(mut c.chronology) is .Some(found) {
         let absolute = settle(wiki, found.path, "log.folder")?
@@ -744,6 +815,16 @@ priv fn check_overlaps(c: Contract) fails { wikid.Failure } {
     push_place(mut folders, c.threads, "artifacts.threads")
     push_place(mut folders, c.visualizations, "artifacts.visualizations")
     check_disjoint(folders, "directory")?
+    // A folder holds only its own files, so one below another is fine.
+    let owners: Map<str, str> = Map.new()
+    for t in c.page_types {
+        for place in t.nearby {
+            let label = "pageTypes.${t.name}.alsoIn (${place.path})"
+            if overlap(place.absolute, c.wiki.absolute) { fail wikid.Failure.usage("$label overlaps wiki.root") }
+            if owners.get_cloned_str(place.absolute) is .Some(other) { fail wikid.Failure.usage("directory paths overlap: $other and $label") }
+            owners.insert(place.absolute.clone(), label)
+        }
+    }
 
     let files: Vec<Place> = []
     push_place(mut files, c.schema, "wiki.schema")

@@ -42,7 +42,8 @@ priv fn allowed(c: wikid.contract.Contract, path: str) -> str needs { std.sys.Fs
     let .Some(real) = wikid.contract.contained(c.root, std.path.join(c.root, path)) else {
         fail wikid.Failure.usage("path does not resolve to a file in the repository: $path")
     }
-    if !is_document && !(in_wiki && wikid.contract.within(c.wiki.absolute, real)) {
+    let is_nearby = path.ends_with(".md") && c.type_nearby(path).is_some()
+    if !is_document && !is_nearby && !(in_wiki && wikid.contract.within(c.wiki.absolute, real)) {
         fail wikid.Failure.usage("path is outside the configured wiki and repository contracts: $path")
     }
     real
