@@ -22,6 +22,8 @@ The README held the idea, the whole configuration, all commands, the benchmark a
 The README says what WikiD is, how to set it up and how fast it is. It then points to one place per question, for people and for agents.
 
 - WikiD is "the lab notebook for agents". Experiments come first, because they are the pages that other tools for agent memory rarely have.
+- The promise is "every experiment starts where the last one ended": recursive self-improvement through written results. The README explains the loop and proves it with a mistake from our own notebook. It never says that agents get better by a number, because we haven't measured that.
+- The film and the red lettering show the same idea. The film lies in `assets/`, because GitHub plays a file from the repository in the browser, and the npm packages leave `assets/` out.
 - Details for people stand in `docs/`. Agents get theirs from `wikid guide`, which always fits the installed version.
 - `docs/` is a page type with `alsoIn`, so its pages have a sentence, `find` lists them and `lint` checks them.
 - The speed stays on the front page with its main conditions, and links to the full table.
