@@ -13,3 +13,7 @@ A change that should improve one of the three numbers in [GOALS.md](../GOALS.md)
 ## runbook
 
 A failure that can come back, starting from what somebody sees. It ends with a check that proves the repair.
+
+## doc
+
+Instructions for people who use or build WikiD. These pages stand in [docs/](../docs) and not in the wiki. Its sentence says what a reader can do or must know, so that `find` shows it beside the decisions.

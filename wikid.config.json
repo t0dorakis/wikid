@@ -52,7 +52,8 @@
         }
       },
       "requiredSections": ["Symptom", "Confirm", "Diagnosis", "Fix", "Verify"]
-    }
+    },
+    "doc": { "folder": "docs", "alsoIn": ["docs"] }
   },
   "log": { "enabled": false, "folder": "log" },
   "find": { "sentence": "description", "limit": 30 },
