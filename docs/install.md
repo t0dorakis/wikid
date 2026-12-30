@@ -1,9 +1,9 @@
 ---
 title: "Install"
 type: doc
-description: "Install WikiD with npm, pnpm or Bun on macOS with an Apple chip, Linux and Windows, or build it from source; a Mac with an Intel chip does not work yet."
+description: "Install WikiD with npm, pnpm or Bun on macOS, Linux and Windows, or build it from source."
 created: 2026-12-29
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 # Install
 
@@ -24,7 +24,7 @@ npm fetches only the program for your system, about 1.2 MB. pnpm and Bun work to
 | macOS with an Apple chip | Works, all tests pass |
 | Linux on x86 and ARM | Works, all tests pass. The static program also runs on Alpine |
 | Windows on x86 | Works, with the same answers as on macOS |
-| macOS with an Intel chip | Doesn't build yet, because of [a Blood issue](https://github.com/anomalyco/blood/issues/179) |
+| macOS 15 or newer with an Intel chip | Works under Rosetta, with the same answers as with an Apple chip. Not tested on a real Intel Mac |
 
 ## Build it from source
 
