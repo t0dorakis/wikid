@@ -1,6 +1,6 @@
 {
   "name": "@t0dorakis/wikid",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "The lab notebook for agents: experiments, decisions and runbooks as Markdown in your repository",
   "keywords": [
     "wiki",
