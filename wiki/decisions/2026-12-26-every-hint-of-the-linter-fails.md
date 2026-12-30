@@ -36,4 +36,4 @@ Advice about the libraries doesn't count, because we can't repair it here.
 - The two reports run one after the other. Blood stops a command when another one starts in the same folder.
 - A new version of Blood can bring new rules, and then the update has to repair the findings.
 - We don't use the "smells" of `blood map`. They are rankings, so the list is never empty.
-- Blood 0.0.23 has no formatter and no own lint rules for a project. Its map treats our namespaces as one module, so it can't find cycles between them.
+- Blood 0.0.28 has no formatter and no own lint rules for a project. Its map treats our namespaces as one module, so it can't find cycles between them.
