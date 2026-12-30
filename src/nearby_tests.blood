@@ -7,11 +7,12 @@ priv fn start() -> wikid.contract.Contract needs { std.sys.Fs } fails { std.sys.
     wikid.contract.load(.Some("/repo/w.json"))?
 }
 
-/// The structural files that `lint` asks for.
+/// The structural files that `lint` asks for, and the folder that `init` makes.
 priv fn furnish() needs { std.sys.Fs } fails { std.sys.IoError, wikid.Failure } {
     wikid.repo.put("PRODUCT.md", "# Product\n")?
     wikid.repo.put("wiki/SCHEMA.md", "# Schema\n")?
-    wikid.repo.put("wiki/index.md", start()?.render_index("index.md", "Map"))?
+    wikid.repo.put("wiki/guides/.gitkeep", "")?
+    wikid.repo.put("wiki/index.md", start()?.render_index("index.md", "Map", []))?
 }
 
 priv fn report(c: wikid.contract.Contract) -> str needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
@@ -192,6 +193,34 @@ test "new follows a link only while it stays in the repository" {
                 wikid.chronology.text_at(wikid.page.create(c, o)?, "path")
             } catch { wikid.Failure { message, .. } => message }
             assert got == want
+        }
+    }
+}
+
+/// What stands in the wiki folder of the guides, and whether a clone has that folder.
+const REMAINS: [(str, bool); 6] = [("", false), (".DS_Store", false), ("deep/a.md", false), (".gitkeep", true), ("_README.md", true), ("a.md", true)]
+
+test "the index leads to the pages outside the wiki when their folder in it is missing" {
+    for (index, up) in [("index.md", ""), ("map/index.md", "../")] {
+        for (file, is_kept) in REMAINS {
+            for has_more in [true, false] {
+                provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+                    std.sys.Fs.make_dir_all("/repo/wiki/guides")?
+                    if file != "" { wikid.repo.put("wiki/guides/$file", "x")? }
+                    let c = start()?
+                    if !has_more { for i in 0..c.page_types.len() { c.page_types[i].also_in = [] } }
+                    let guides = if is_kept || !has_more {
+                        "- [guides/](${up}guides/)\n"
+                    } else {
+                        "- `services/*/guides/`\n- [docs/guides/]($up../docs/guides/)\n- `services/*/parts/*/guides/`\n"
+                    }
+                    let want = "- [decisions/](${up}decisions/)\n$guides- [log/](${up}log/)\n"
+                    let text = c.render_index(index, "Map", c.missing_folders())
+                    assert text.contains(want)
+                    wikid.repo.put("wiki/index.md", c.render_index("index.md", "Map", c.missing_folders()))?
+                    assert !report(c).contains("index.md")
+                }
+            }
         }
     }
 }

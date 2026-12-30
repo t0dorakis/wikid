@@ -525,7 +525,7 @@ priv fn check_index(c: wikid.contract.Contract, mut findings: Vec<Finding>) need
     let text = wikid.files.read(index.absolute) ?? ""
     let first = text[..std.bytes.find_byte(text, 0, text.len(), '\n')].clone()
     let heading = if first.starts_with("# ") { first[2..].clone() } else { wikid.scaffold.TITLE.clone() }
-    let want = c.render_index(index.path, heading)
+    let want = c.render_index(index.path, heading, c.missing_folders())
     if text != want { error(mut findings, index.path, "must hold exactly this text, below any heading: ${std.json.encode(want)}") }
 }
 

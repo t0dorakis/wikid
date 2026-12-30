@@ -220,17 +220,47 @@ pub fn Contract.folders(c: Contract) -> Vec<str> {
     out
 }
 
-/// The exact text of the index page at `path`.
-pub fn Contract.render_index(c: Contract, path: str, heading: str) -> str {
+/// The folders of the wiki that a clone doesn't have, for the types whose pages can also stand elsewhere.
+/// Git keeps no empty folder, and hidden files such as `.DS_Store` often stay on one machine.
+pub fn Contract.missing_folders(c: Contract) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for t in c.page_types {
+        let is_kept = t.also_in.is_empty()
+        for name in wikid.files.names(c.root, t.absolute) { if !name.starts_with(".") || name == ".gitkeep" { is_kept = true } }
+        if !is_kept { out.push(t.folder.clone()) }
+    }
+    out
+}
+
+/// The exact text of the index page at `path`. A folder in `missing` gives its place to the `alsoIn` of its type.
+pub fn Contract.render_index(c: Contract, path: str, heading: str, missing: Vec<str>) -> str {
     let base: view str = std.path.parent_view(path) ?? "."
     let out = "# $heading\n\n## Directories\n\n"
     for folder in c.folders() {
+        if missing.contains(folder) {
+            out.push(c.render_elsewhere(base, folder))
+            continue
+        }
         let link = std.path.relative_in(.Posix, base, folder)
         out.push("- [$folder/]($link/)\n")
     }
     if c.schema is .Some(schema) {
         let link = std.path.relative_in(.Posix, base, schema.path)
         out.push("\n## Root files\n\n- [${schema.path}]($link)\n")
+    }
+    out
+}
+
+/// One line for each place outside the wiki that holds the pages of `folder`. A pattern leads to no single folder, so it has no link.
+priv fn Contract.render_elsewhere(c: Contract, base: str, folder: str) -> str {
+    let from = std.path.join(c.relative(c.wiki.absolute), base)
+    let out = ""
+    for t in c.page_types {
+        if t.folder != folder { continue }
+        for pattern in t.also_in {
+            let link = std.path.relative_in(.Posix, from, pattern)
+            out.push(if pattern.contains("*") { "- `$pattern/`\n" } else { "- [$pattern/]($link/)\n" })
+        }
     }
     out
 }

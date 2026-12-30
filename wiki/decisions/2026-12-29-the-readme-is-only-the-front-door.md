@@ -37,6 +37,6 @@ We rejected these ways:
 ## Consequences
 
 - A new option needs a line in `docs/configuration.md` and not in the README.
-- The index links to a folder in the wiki for every page type, also when all pages stand elsewhere. `wiki/docs/_README.md` keeps that link alive and points to `docs/`.
+- All pages of the type `doc` stand in `docs/`, so the wiki has no folder for them and the index links to `docs/`.
 - GitHub shows the header of these pages as a table above the text.
 - The npm page shows only the README, so its links lead to GitHub.

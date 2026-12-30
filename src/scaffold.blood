@@ -100,7 +100,7 @@ pub fn run(config: Option<str>, title: Option<str>, dry_run: bool) -> std.json.V
     let wiki = c.relative(c.wiki.absolute)
     let wanted: Vec<(str, str)> = []
     if !has_config { wanted.push((wikid.contract.CONFIG_NAME.clone(), STARTER_CONFIG.clone())) }
-    if c.index is .Some(index) { wanted.push((c.relative(index.absolute), c.render_index(index.path, title ?? TITLE))) }
+    if c.index is .Some(index) { wanted.push((c.relative(index.absolute), c.render_index(index.path, title ?? TITLE, []))) }
     if c.schema is .Some(schema) { wanted.push((c.relative(schema.absolute), describe(c))) }
     for folder in c.folders() {
         if !wikid.files.exists(std.path.join(c.wiki.absolute, folder)) { wanted.push(("$wiki/$folder/.gitkeep", "")) }
