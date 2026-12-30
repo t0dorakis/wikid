@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.3](https://github.com/t0dorakis/wikid/compare/v0.1.2...v0.1.3) (2026-12-30)
+
+
+### Features
+
+* support a Mac with an Intel chip ([#22](https://github.com/t0dorakis/wikid/issues/22)) ([a5f5753](https://github.com/t0dorakis/wikid/commit/a5f575359b7f5cd07e03561298a9f938942ae0b6))
+
+
+### Bug Fixes
+
+* let the index lead to pages outside the wiki ([#21](https://github.com/t0dorakis/wikid/issues/21)) ([afc93f1](https://github.com/t0dorakis/wikid/commit/afc93f1f1d7fa70fdc28ed144915a535d62d0d8d))
+
 ## [0.1.2](https://github.com/t0dorakis/wikid/compare/v0.1.1...v0.1.2) (2026-12-26)
 
 
