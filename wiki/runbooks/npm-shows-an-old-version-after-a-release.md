@@ -3,7 +3,7 @@ title: "npm shows an old version after a release"
 type: runbook
 description: "npm still shows the old version after a release: the packages wait for approval, or npm does not trust the workflow. Never publish by hand."
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-30
 status: active
 relations:
   supersedes: []
@@ -35,16 +35,16 @@ gh run list --repo t0dorakis/wikid --workflow release.yml --limit 1
 
 ## Fix
 
-- Waiting packages: a maintainer opens "Staged Packages" on npmjs.com and approves all five with a second factor, `@t0dorakis/wikid` last.
+- Waiting packages: a maintainer opens "Staged Packages" on npmjs.com and approves all six with a second factor, `@t0dorakis/wikid` last.
 - Missing trust: compare the settings of each package with the output of `npm trust list <package>`. It must name `release.yml`, `t0dorakis/wikid` and the environment `npm`. Then run the failed job again.
 
 Never publish by hand.
 
 ## Verify
 
-All five packages show the new version, and a fresh install runs it:
+All six packages show the new version, and a fresh install runs it:
 
 ```sh
-for p in "" -darwin-arm64 -linux-arm64 -linux-x64 -win32-x64; do npm view "@t0dorakis/wikid$p" version; done
+for p in "" -darwin-arm64 -darwin-x64 -linux-arm64 -linux-x64 -win32-x64; do npm view "@t0dorakis/wikid$p" version; done
 npx --yes @t0dorakis/wikid@latest --version
 ```

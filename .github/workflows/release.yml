@@ -57,6 +57,6 @@ jobs:
         run: |
           main=$(ls packages/t0dorakis-wikid-[0-9]*.tgz)
           platforms=$(ls packages/t0dorakis-wikid-[a-z]*.tgz)
-          [ "$(wc -l <<< "$platforms")" -eq 4 ]
+          [ "$(wc -l <<< "$platforms")" -eq 5 ]
           # The main package comes last, because it needs the others.
           for file in $platforms $main; do npm stage publish "./$file" --access public; done

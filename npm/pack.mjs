@@ -17,6 +17,7 @@ if (version !== main.version) throw new Error(`package.blood has version ${versi
 const blood = ["blood.txt", "blood-third-party.md", "unicode.txt"]
 const platforms = [
   ["darwin", "arm64", blood],
+  ["darwin", "x64", blood],
   ["linux", "x64", [...blood, "musl.txt"]],
   ["linux", "arm64", [...blood, "musl.txt"]],
   ["win32", "x64", [...blood, "mingw-w64.txt"]],

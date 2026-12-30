@@ -2,7 +2,7 @@
 # Tests the last commit and builds the programs for the machine it runs on.
 # Usage: npm/build.sh <output folder>
 #
-# A Mac needs Blood and builds its own program. Linux needs Docker, and Linux ARM also builds the
+# A Mac with an Apple chip needs Blood and builds the programs for both kinds of Mac. Linux needs Docker, and Linux ARM also builds the
 # Windows program. Blood needs AVX2 on an x86 processor.
 set -eu
 mkdir -p "${1:?usage: npm/build.sh <output folder>}"
@@ -24,7 +24,10 @@ build='
   program() { mkdir -p "$1/$2"; apart blood build --target "$4" -o "$1/$2/$3"; }
   apart blood test & jobs=$!
   case "$(uname -sm)" in
-    "Darwin arm64") program "$1" darwin-arm64 wikid macos-arm64 & jobs="$jobs $!" ;;
+    "Darwin arm64")
+      program "$1" darwin-arm64 wikid macos-arm64 & jobs="$jobs $!"
+      program "$1" darwin-x64 wikid macos-x64 & jobs="$jobs $!"
+      ;;
     "Linux x86_64") program "$1" linux-x64 wikid x86_64-unknown-linux-musl & jobs="$jobs $!" ;;
     "Linux aarch64")
       program "$1" linux-arm64 wikid aarch64-unknown-linux-musl & jobs="$jobs $!"
