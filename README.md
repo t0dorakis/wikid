@@ -9,9 +9,7 @@ Say it like "wicked". Written in [Blood](https://github.com/anomalyco/blood).
 
 [![npm](https://img.shields.io/npm/v/@t0dorakis/wikid?style=flat-square&color=0f7b4d&labelColor=0c1410)](https://www.npmjs.com/package/@t0dorakis/wikid) [![ci](https://img.shields.io/github/actions/workflow/status/t0dorakis/wikid/release.yml?branch=main&style=flat-square&label=build&color=0f7b4d&labelColor=0c1410)](https://github.com/t0dorakis/wikid/actions) [![platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-0f7b4d?style=flat-square)](docs/install.md#systems) [![license](https://img.shields.io/badge/license-MIT-b3202a?style=flat-square&labelColor=0c1410)](LICENSE)
 
-<a href="https://github.com/t0dorakis/wikid/raw/main/assets/film.mp4"><img src="https://raw.githubusercontent.com/t0dorakis/wikid/main/assets/film.jpg" width="640" alt="The film: a witch in a black hat holds an open book with the word Wikid in blood"></a>
-
-[Download the film](https://github.com/t0dorakis/wikid/raw/main/assets/film.mp4), 23 seconds with sound
+https://github.com/user-attachments/assets/7b722317-a34a-437b-aa8a-c7bdd74163cf
 
 </div>
 
