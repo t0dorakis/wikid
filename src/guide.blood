@@ -234,6 +234,7 @@ In a repository with several services or packages, some pages matter to only one
 - `wikid new --type runbook --in services/pay/runbooks --title "..."` creates a page there. Without `--in`, the page goes into the wiki.
 - A page belongs to the smallest part of the repository that it is true for. A runbook for one service stays with that service. A decision that affects several services belongs in the wiki.
 - Other pages name such a page by its whole path without `.md`, as in `services/pay/runbooks/refund-fails`. Two services can use the same file name.
+- When all pages of a type stand elsewhere, delete its folder in the wiki. The index then names the folders from `alsoIn`, and `lint` prints the new text.
 - A `README.md` in such a folder is no page. Folders below it need their own entry, such as `"docs/runbooks/*"`.
 
 ### More page types

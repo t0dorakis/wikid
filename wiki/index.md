@@ -3,7 +3,7 @@
 ## Directories
 
 - [decisions/](decisions/)
-- [docs/](docs/)
+- [docs/](../docs/)
 - [experiments/](experiments/)
 - [runbooks/](runbooks/)
 

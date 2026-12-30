@@ -13,7 +13,7 @@ priv fn start() -> wikid.contract.Contract needs { std.sys.Fs } fails { std.sys.
     let c = wikid.repo.load()?
     wikid.repo.put("PRODUCT.md", "# Product\n")?
     wikid.repo.put("wiki/SCHEMA.md", "# Schema\n")?
-    wikid.repo.put("wiki/index.md", c.render_index("index.md", "Map"))?
+    wikid.repo.put("wiki/index.md", c.render_index("index.md", "Map", []))?
     c
 }
 
@@ -94,8 +94,8 @@ test "every set of defects around the pages is reported exactly" {
                 want.push("E log/today.jsonl: log/ files must use YYYY-MM-DD-HHMMSS-slug.jsonl filenames\nE log/today.jsonl: log event stream is empty\n")
             }
             if picks[5] == 1 {
-                wikid.repo.put("wiki/index.md", "${c.render_index("index.md", "Map")}\n")?
-                want.push("E index.md: must hold exactly this text, below any heading: ${std.json.encode(c.render_index("index.md", "Map"))}\n")
+                wikid.repo.put("wiki/index.md", "${c.render_index("index.md", "Map", [])}\n")?
+                want.push("E index.md: must hold exactly this text, below any heading: ${std.json.encode(c.render_index("index.md", "Map", []))}\n")
             }
             if picks[6] == 1 {
                 std.sys.Fs.remove("/repo/wiki/SCHEMA.md")?

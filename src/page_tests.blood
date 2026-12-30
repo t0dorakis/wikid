@@ -63,7 +63,7 @@ test "every new page passes lint and says what it was told" {
             wikid.repo.put("wikid.config.json", wikid.repo.fresh_config())?
             let c = wikid.contract.load(.Some(wikid.repo.CONFIG))?
             wikid.repo.put("wiki/SCHEMA.md", "# Schema\n")?
-            wikid.repo.put("wiki/index.md", c.render_index("index.md", "Map"))?
+            wikid.repo.put("wiki/index.md", c.render_index("index.md", "Map", []))?
             wikid.repo.put("wiki/concepts/target.md", wikid.repo.page("concept", "Target"))?
             let o = options(kinds[picks[0]], " ${titles[picks[1]]} ")
             o.status = .Some(states[picks[2]].clone())
