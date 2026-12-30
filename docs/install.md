@@ -28,7 +28,7 @@ npm fetches only the program for your system, about 1.2 MB. pnpm and Bun work to
 
 ## Build it from source
 
-You need Blood 0.0.23:
+You need Blood 0.0.28:
 
 ```sh
 git clone https://github.com/t0dorakis/wikid
